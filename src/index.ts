@@ -8,6 +8,7 @@ import {
   queueEditorialHomologation,
   dispatchEditorialHomologation,
   retryEditorialRun,
+  regenerateEditorialRun,
   runEditorialQueue,
   scheduledEditorial,
   refreshEditorialReserve,
@@ -865,6 +866,13 @@ app.post("/api/editorial-autopilot/runs/:id/retry", async (c) => {
   if (!editorialId.test(id))
     throw new ApiFault(400, "invalid_run", "Execução inválida.");
   const queued = await retryEditorialRun(c.env, id);
+  return c.json(await processRequestedEditorial(c.env, queued), 202);
+});
+app.post("/api/editorial-autopilot/runs/:id/regenerate", async (c) => {
+  const id = c.req.param("id");
+  if (!editorialId.test(id))
+    throw new ApiFault(400, "invalid_run", "Execução inválida.");
+  const queued = await regenerateEditorialRun(c.env, id);
   return c.json(await processRequestedEditorial(c.env, queued), 202);
 });
 app.get("/api/integrations/weekly", async (c) =>

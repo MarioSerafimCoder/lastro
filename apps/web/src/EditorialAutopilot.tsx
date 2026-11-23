@@ -9,6 +9,7 @@ import type {
 import { eligibilityReasons } from "../../../packages/contracts/editorial-autopilot";
 import {
   evidenceLabel,
+  editorialFindingLabel,
   type EditorialReference,
 } from "../../../packages/contracts/editorial-article";
 import { editorialDate } from "./Ecosystem";
@@ -199,9 +200,26 @@ function RunDetails({ run }: { run: EditorialRun }) {
       )}
       <p>
         {statuses[run.status]}
+        {run.studio &&
+          (run.reviewState === "needs_review"
+            ? " · Enviado para revisão no Studio"
+            : " · Pronto para edição")}
         {run.theme && ` · ${run.theme}`}
       </p>
       {run.reason && <p>{run.reason}</p>}
+      {run.recoveredAt && (
+        <p>Regeneração solicitada em {editorialDate(run.recoveredAt)}.</p>
+      )}
+      {run.findings.length > 0 && (
+        <details>
+          <summary>Diagnóstico editorial</summary>
+          <ul>
+            {run.findings.map((finding, index) => (
+              <li key={index}>{editorialFindingLabel(finding)}</li>
+            ))}
+          </ul>
+        </details>
+      )}
       {run.retryAt && (
         <p>Nova tentativa a partir de {editorialDate(run.retryAt)}.</p>
       )}
@@ -392,13 +410,28 @@ export default function EditorialAutopilot() {
             </div>
             <div>
               <dt>Última execução</dt>
-              <dd>{latest ? date(latest.date) : "—"}</dd>
+              <dd>{data.lastRunAt ? editorialDate(data.lastRunAt) : "—"}</dd>
             </div>
             <div>
               <dt>Pautas na reserva</dt>
               <dd>{data.reserve?.length ?? 0} de 7</dd>
             </div>
+            {(
+              [
+                ["generated", "Artigos gerados"],
+                ["delivered", "Entregues ao Studio"],
+                ["review", "Aguardando revisão no Studio"],
+                ["integrationFailures", "Falhas de integração"],
+                ["validationFailures", "Impedimentos editoriais"],
+              ] as const
+            ).map(([key, label]) => (
+              <div key={key}>
+                <dt>{label}</dt>
+                <dd>{data.counts[key] ?? "—"}</dd>
+              </div>
+            ))}
           </dl>
+          {data.lastBlock && <p>Último impedimento · {data.lastBlock}</p>}
           {!data.available && (
             <p className="notice">
               A execução requer Workers AI e a integração com o Studio
@@ -421,8 +454,8 @@ export default function EditorialAutopilot() {
               Atualizar reserva
             </button>
             <p>
-              Reavaliada diariamente às 6h. Preparação da matéria às 7h e envio
-              ao Studio às 8h, no horário de Fortaleza.
+              Reserva reavaliada às 06h. A execução editorial começa às 08h de
+              Fortaleza.
             </p>
             {!data.reserve?.length && (
               <p>Aguardando referências para formar a reserva.</p>
@@ -482,7 +515,30 @@ export default function EditorialAutopilot() {
                           });
                       }}
                     >
-                      Reprocessar falha
+                      {run.reviewState
+                        ? "Reenviar ao Studio"
+                        : "Reprocessar falha"}
+                    </button>
+                  )}
+                  {run.canRegenerate && (
+                    <button
+                      className="secondary-button"
+                      disabled={!data.available || busy}
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `Regenerar somente a execução de ${date(run.date)} com novas fontes elegíveis?`,
+                          )
+                        )
+                          void perform("Regenerando execução…", async () => {
+                            const result = await api.regenerateEditorialRun(
+                              run.id,
+                            );
+                            return `Regeneração · ${statuses[result.status]}.`;
+                          });
+                      }}
+                    >
+                      Regenerar execução
                     </button>
                   )}
                 </li>

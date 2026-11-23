@@ -24,6 +24,7 @@ test("autopiloto editorial exibe controles funcionais, referências e rascunho n
   const run: EditorialRun = {
     id: "80000000-0000-4000-8000-000000000001",
     date: "2026-11-12",
+    startedAt: "2026-11-12T11:00:00Z",
     updatedAt: "2026-11-12T11:00:00Z",
     title: "Onde a letra precisa agir",
     theme: "Tipografia",
@@ -34,6 +35,11 @@ test("autopiloto editorial exibe controles funcionais, referências e rascunho n
     studio: null,
     attempts: 1,
     canRetry: true,
+    canRegenerate: false,
+    contentVersion: 1,
+    reviewState: null,
+    findings: [],
+    recoveredAt: null,
     sources: [1, 2, 3].map((n) => ({
       contentId: String(n),
       sourceId: String(n),
@@ -59,6 +65,15 @@ test("autopiloto editorial exibe controles funcionais, referências e rascunho n
     available: true,
     enabled: false,
     nextExecution: null,
+    lastRunAt: null,
+    lastBlock: null,
+    counts: {
+      generated: 0,
+      delivered: 0,
+      review: 0,
+      integrationFailures: 0,
+      validationFailures: 0,
+    },
     latestDraft: null,
     history: [],
   };
