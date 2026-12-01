@@ -162,6 +162,70 @@ async function source(connector: "rss" | "openalex" = "rss") {
 }
 const xml = (n: number) =>
   `<rss><channel><language>en</language>${Array.from({ length: n }, (_, i) => `<item><title>TEST design ${i}</title><link>https://fixtures.example.test/${id()}</link><author>TEST</author><pubDate>2026-10-01</pubDate></item>`).join("")}</channel></rss>`;
+test("fila identifica pendências por DOI e source_guid sem processar o próximo item", async () => {
+  for (const scheme of ["doi", "source_guid"] as const) {
+    const s = await source();
+    const runId = id();
+    await stmt(
+      env.DB,
+      "INSERT INTO ingestion_runs(id,source_id,started_at,status) VALUES (?,?,?,'running')",
+      runId,
+      s.id,
+      new Date(at).toISOString(),
+    ).run();
+    const value = scheme === "doi" ? `10.9999/${id()}` : id();
+    const existing = {
+      ...fixtureCandidate,
+      url: `https://fixtures.example.test/existing-${id()}`,
+      title: `TEST design identifier ${id()}`,
+      identifiers: [{ scheme, value }],
+      language: "en",
+    };
+    const saved = await processCandidate(env.DB, existing, s, runId, at);
+    assert.equal(saved.outcome, "pending");
+    const enabled = { ...s, autoApprove: true, languages: ["en"] };
+    await stmt(
+      env.DB,
+      "UPDATE sources SET config_json=? WHERE id=?",
+      JSON.stringify(enabled),
+      s.id,
+    ).run();
+    const queued = [
+      {
+        ...existing,
+        url: `https://fixtures.example.test/updated-${id()}`,
+      },
+      {
+        ...fixtureCandidate,
+        url: `https://fixtures.example.test/fresh-${id()}`,
+        title: `TEST design fresh ${id()}`,
+        identifiers: [],
+        language: "en",
+      },
+    ];
+    for (const item of queued)
+      await stmt(
+        env.DB,
+        "INSERT INTO ingestion_queue(source_id,payload_json,canonical_url,first_seen_at) VALUES (?,?,?,?)",
+        s.id,
+        JSON.stringify(item),
+        item.url,
+        new Date(at).toISOString(),
+      ).run();
+    let fetches = 0;
+    const result = await ingestSource(
+      env,
+      s.id,
+      async () => {
+        fetches++;
+        return new Response(xml(0));
+      },
+      at,
+    );
+    assert.equal(fetches, 0);
+    assert.equal(result.queuedRemaining, 1);
+  }
+});
 test("calendário UTC: rodadas científicas bimestrais e virada de ano", () => {
   for (const [from, to] of [
     ["2025-02-28", "2025-03-01"],

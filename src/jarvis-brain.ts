@@ -1,9 +1,11 @@
+import { z } from "zod";
 import type { Env } from "./env";
 import { first, rows, stmt, OWNER } from "./db";
 import { ApiFault } from "./errors";
 import {
   memoryCreateSchema,
   memoryChangeSchema,
+  memoryDraftSchema,
   searchMemories,
   type BrainMemory,
   type MemorySearch,
@@ -13,6 +15,123 @@ import {
   memoryKeywords,
 } from "../packages/contracts/jarvis-brain";
 import { dialogueAnswer } from "../packages/contracts/jarvis-machine";
+
+export const brainBackupSchema = z
+  .object({
+    format: z.literal("jarvis-brain-backup/v1"),
+    exportedAt: z.iso.datetime(),
+    memories: z
+      .array(
+        z
+          .object({
+            id: z.uuid(),
+            state: z.enum(["proposta", "confirmada", "arquivada"]),
+            version: z.number().int().positive(),
+            createdAt: z.iso.datetime(),
+            updatedAt: z.iso.datetime(),
+            draft: memoryDraftSchema,
+          })
+          .strict(),
+      )
+      .max(256),
+  })
+  .strict();
+
+export async function exportBrainBackup(env: Env) {
+  const memories = await rows<Row>(
+    env.DB,
+    "SELECT * FROM jarvis_brain WHERE owner=? ORDER BY created_at,id LIMIT 257",
+    OWNER,
+  );
+  if (memories.length > 256)
+    throw new ApiFault(409, "brain_backup_limit", "O limite de memórias excede o formato de backup.");
+  return {
+    format: "jarvis-brain-backup/v1" as const,
+    exportedAt: new Date().toISOString(),
+    memories: memories.map((row) => ({
+      id: row.id,
+      state: row.state,
+      version: row.version,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      draft: memoryDraftSchema.parse(JSON.parse(row.body_json)),
+    })),
+  };
+}
+
+export async function importBrainBackup(env: Env, value: unknown) {
+  const backup = brainBackupSchema.parse(value);
+  const seen = new Set<string>();
+  for (const memory of backup.memories) {
+    if (seen.has(memory.id))
+      throw new ApiFault(400, "brain_backup_duplicate", "O backup contém IDs duplicados.");
+    seen.add(memory.id);
+  }
+  if (!backup.memories.length) return { imported: 0, alreadyPresent: 0 };
+
+  const ids = backup.memories.map((memory) => memory.id);
+  const placeholders = ids.map(() => "?").join(",");
+  const existingRows = await rows<Row>(
+    env.DB,
+    `SELECT * FROM jarvis_brain WHERE owner=? AND id IN (${placeholders})`,
+    OWNER,
+    ...ids,
+  );
+  const existing = new Map(existingRows.map((row) => [row.id, row]));
+  let alreadyPresent = 0;
+  const missing = [] as typeof backup.memories;
+  for (const memory of backup.memories) {
+    const current = existing.get(memory.id);
+    const body = JSON.stringify(memory.draft);
+    if (!current) {
+      missing.push(memory);
+      continue;
+    }
+    if (current.state !== memory.state || current.body_json !== body)
+      throw new ApiFault(409, "brain_backup_conflict", "Uma memória com o mesmo ID possui conteúdo diferente; nada foi importado.");
+    alreadyPresent++;
+  }
+  if (!missing.length) return { imported: 0, alreadyPresent };
+
+  const count = await first<{ total: number }>(
+    env.DB,
+    "SELECT COUNT(*) total FROM jarvis_brain WHERE owner=?",
+    OWNER,
+  );
+  if (!count || count.total + missing.length > 256)
+    throw new ApiFault(409, "brain_backup_limit", "O backup excede o limite de 256 memórias; nada foi importado.");
+
+  const statements = missing.map((memory) =>
+    stmt(
+      env.DB,
+      `INSERT OR IGNORE INTO jarvis_brain(id,body_json,state,version,created_at,updated_at)
+       SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM jarvis_brain WHERE owner=?)<256`,
+      memory.id,
+      JSON.stringify(memory.draft),
+      memory.state,
+      memory.version,
+      memory.createdAt,
+      memory.updatedAt,
+      OWNER,
+    ),
+  );
+  const writes = await env.DB.batch(statements);
+
+  const restored = await rows<Row>(
+    env.DB,
+    `SELECT * FROM jarvis_brain WHERE owner=? AND id IN (${placeholders})`,
+    OWNER,
+    ...ids,
+  );
+  const restoredById = new Map(restored.map((row) => [row.id, row]));
+  if (backup.memories.some((memory) => {
+    const row = restoredById.get(memory.id);
+    return !row || row.state !== memory.state || row.body_json !== JSON.stringify(memory.draft);
+  }))
+    throw new ApiFault(409, "brain_backup_conflict", "A restauração concorrente não foi confirmada; revise a memória antes de repetir.");
+  const imported = writes.reduce((total, write) => total + (write.meta.changes ?? 0), 0);
+  return { imported, alreadyPresent: alreadyPresent + missing.length - imported };
+}
 
 type Row = {
   id: string;

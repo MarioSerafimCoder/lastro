@@ -1,4 +1,8 @@
-import type { EditorialReceipt, EditorialReference } from "./editorial-article";
+import type {
+  EditorialFinding,
+  EditorialReceipt,
+  EditorialReference,
+} from "./editorial-article";
 
 export type EditorialRunStatus =
   | "scheduled"
@@ -15,6 +19,8 @@ export type EditorialRun = {
   relevance?: "Em alta" | "Reflexão" | "Retroativo";
   id: string;
   date: string;
+  startedAt: string;
+  contentVersion: number | null;
   updatedAt: string;
   status: EditorialRunStatus;
   title: string | null;
@@ -24,8 +30,12 @@ export type EditorialRun = {
   studio: EditorialReceipt | null;
   attempts: number;
   reason: string | null;
+  findings: EditorialFinding[];
+  reviewState: "ready" | "needs_review" | null;
   retryAt: string | null;
   canRetry: boolean;
+  canRegenerate: boolean;
+  recoveredAt: string | null;
 };
 export type EditorialOverview = {
   reserve: {
@@ -41,6 +51,15 @@ export type EditorialOverview = {
   available: boolean;
   enabled: boolean;
   nextExecution: string | null;
+  lastRunAt: string | null;
+  lastBlock: string | null;
+  counts: {
+    generated: number;
+    delivered: number;
+    review: number | null;
+    integrationFailures: number;
+    validationFailures: number;
+  };
   latestDraft: EditorialRun | null;
   history: EditorialRun[];
 };

@@ -13,6 +13,7 @@ import {
   nextEditorialExecution,
   queueEditorialRun,
   queueEditorialHomologation,
+  regenerateEditorialRun,
   retryEditorialRun,
   runEditorialQueue,
   scheduledEditorial,
@@ -29,8 +30,10 @@ import {
 } from "../src/editorial-generation";
 import {
   editorialCandidates,
+  editorialCombination,
   repeatsArticle,
   selectEditorialSources,
+  sourceFingerprint,
 } from "../src/editorial-sources";
 import { reserveBudget } from "../src/synopses";
 import {
@@ -47,6 +50,7 @@ import {
   editorialBodyValid,
   EDITORIAL_MEMORY,
   EDITORIAL_VERSION,
+  parseEditorialArticle,
 } from "../packages/contracts/editorial-article";
 import { sign, verify, VERSION } from "../packages/contracts/ecosystem";
 
@@ -371,6 +375,21 @@ test("counts visible text and enforces both character boundaries", () => {
   }
 });
 
+test("a limitation in an unrelated source does not disqualify an uncited editorial opinion", () => {
+  const selected = editorialFixtures();
+  selected[0].text += " O ensaio descreve o percurso sem propor método.";
+  const article = {
+    ...editorialDraft,
+    title: "O método de olhar",
+  };
+  assert.ok(validateGeneratedArticle(article, selected));
+  assert.equal(
+    validateEditorialReport(editorialReport(selected), article, selected),
+    true,
+  );
+  assert.equal(editorialBodyCharacters("arte[S1][S2]design"), 11);
+});
+
 test("a short generation can use one supplied optional paragraph before factual verification", async () => {
   const { markdown, ...metadata } = editorialDraft;
   const paragraphs = markdown.split("\n\n");
@@ -524,7 +543,7 @@ test("08:00 Fortaleza uses 11:00 UTC, respects toggle and retains one date key a
   assert.equal(history[0].attempts, 1);
 });
 
-test("reserve is revalidated, draft prepared at 07 and delivered only at 08, once", async (t) => {
+test("reserve is revalidated and the daily draft starts and arrives at 08, once", async (t) => {
   const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
   let now = Date.parse(tomorrow + "T10:00:17Z");
   t.mock.method(Date, "now", () => now);
@@ -533,9 +552,9 @@ test("reserve is revalidated, draft prepared at 07 and delivered only at 08, onc
   await refreshEditorialReserve(env);
   assert.equal((await editorialOverview(env)).reserve.length, 1);
   await scheduledEditorial(env, now);
-  assert.equal((await editorialOverview(env)).history[0].status, "sending");
+  assert.equal((await editorialOverview(env)).history.length, 0);
   assert.equal(studioCalls, 0);
-  assert.equal(aiCalls, 2);
+  assert.equal(aiCalls, 0);
   now = Date.parse(tomorrow + "T10:59:59Z");
   await scheduledEditorial(env, now);
   assert.equal(studioCalls, 0);
@@ -817,6 +836,197 @@ test("crash after beginning inference cannot spend quota again", async () => {
   assert.equal(aiCalls, 0);
 });
 
+test("the verifier runs on a saved generation after an expired lease without repeating generation", async () => {
+  await seedEditorial(db, sources);
+  const run = await queueEditorialRun(env);
+  const persisted = await editorialCandidates(db, Date.now());
+  const ordered = await Promise.all(
+    sources.map(async ({ reference }) => {
+      const source = persisted.find(
+        (candidate) => candidate.reference.contentId === reference.contentId,
+      )!;
+      return {
+        reference: source.reference,
+        fingerprint: await sourceFingerprint(source),
+      };
+    }),
+  );
+  const article = JSON.stringify(editorialDraft);
+  await reserveEditorialBudget(db, utcDay());
+  await db
+    .prepare(
+      `UPDATE editorial_autopilot_runs SET
+      status='validating',lease_token='expired',lease_until=1,attempts=1,
+      category='direcao-de-arte',budget_day=?,generation_usage=?,reserved_neurons=?,
+      sources_json=?,draft_original=?,draft_json=?,content_version=1 WHERE id=?`,
+    )
+    .bind(
+      utcDay(),
+      JSON.stringify({ calculatedNeurons: 50, providerNeurons: null }),
+      EDITORIAL_RESERVATION,
+      JSON.stringify(ordered),
+      article,
+      article,
+      run.id,
+    )
+    .run();
+  await runEditorialQueue(env);
+  const result = (await editorialOverview(env)).latestDraft;
+  assert.equal(
+    result?.id,
+    run.id,
+    (await editorialOverview(env)).history[0].reason ?? "",
+  );
+  assert.equal(result?.reviewState, "ready");
+  assert.equal(result?.contentVersion, 1);
+  assert.equal(aiCalls, 1);
+  assert.equal(studioCalls, 1);
+});
+
+test("a transient failure before Studio receives the signed request recovers from the same payload", async () => {
+  await seedEditorial(db, sources);
+  const fetch = env.STUDIO!.fetch;
+  env.STUDIO = {
+    fetch: async (input: Request) => {
+      if (new URL(input.url).pathname === EDITORIAL_ARTICLES)
+        throw Error("network offline");
+      return fetch(input);
+    },
+  } as Fetcher;
+  const run = await queueEditorialRun(env);
+  await runEditorialQueue(env);
+  const failed = (await editorialOverview(env)).history[0];
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.canRetry, true);
+  assert.equal(failed.contentVersion, 1);
+  const snapshot = await db
+    .prepare(
+      "SELECT payload,draft_original FROM editorial_autopilot_runs WHERE id=?",
+    )
+    .bind(run.id)
+    .first();
+  assert.ok(snapshot?.draft_original);
+  assert.ok(snapshot?.payload);
+  env.STUDIO = { fetch } as Fetcher;
+  await retryEditorialRun(env, run.id);
+  await runEditorialQueue(env);
+  assert.equal((await editorialOverview(env)).latestDraft?.id, run.id);
+  assert.equal(aiCalls, 2);
+  assert.equal(studioCalls, 1);
+  assert.deepEqual(
+    await db
+      .prepare(
+        "SELECT payload,draft_original FROM editorial_autopilot_runs WHERE id=?",
+      )
+      .bind(run.id)
+      .first(),
+    snapshot,
+  );
+});
+
+test("known critical factual errors stay in Lastro with a block diagnostic", async () => {
+  await seedEditorial(db, sources);
+  const generate = env.AI!.run;
+  env.AI!.run = async (model, input) => {
+    const result = (await generate(model, input)) as { response: string };
+    const data = JSON.parse(result.response);
+    data.summary += " Segundo as fontes, o índice subiu 984%.";
+    return { ...result, response: JSON.stringify(data) };
+  };
+  const run = await queueEditorialRun(env);
+  await runEditorialQueue(env);
+  const result = (await editorialOverview(env)).history[0];
+  assert.equal(result.id, run.id);
+  assert.equal(result.status, "needs_review");
+  assert.ok(
+    result.findings.some(
+      (finding) => finding.rule === "factual_number" && finding.block === 1,
+    ),
+  );
+  assert.equal(result.studio, null);
+  assert.equal(aiCalls, 1);
+  assert.equal(studioCalls, 0);
+});
+
+test("the selector excludes a recently rejected combination without relaxing independence", () => {
+  const at = Date.now();
+  const candidates = editorialFixtures(at);
+  const first = selectEditorialSources(candidates, [], [], at)!;
+  const rejected = editorialCombination(first.sources.map((s) => s.reference));
+  const replacement = {
+    ...first.sources[0],
+    reference: {
+      ...first.sources[0].reference,
+      contentId: crypto.randomUUID(),
+      url: first.sources[0].reference.url + "-nova",
+    },
+  };
+  const alternative = selectEditorialSources(
+    [...candidates, replacement],
+    [],
+    [],
+    at,
+    [],
+    false,
+    {
+      rejected: new Set([rejected]),
+      recentThemes: new Map([[first.theme, 1]]),
+    },
+  );
+  assert.ok(alternative);
+  assert.notEqual(
+    editorialCombination(alternative.sources.map((s) => s.reference)),
+    rejected,
+  );
+  assert.equal(
+    new Set(alternative.sources.map((s) => s.reference.sourceId)).size,
+    alternative.sources.length,
+  );
+});
+
+test("regenerating a legacy failed run is individual, retains the original audit, and is idempotent", async () => {
+  await seedEditorial(db, sources);
+  const at = Date.now();
+  const old = await queueEditorialRun(env, at);
+  await db
+    .prepare(
+      `UPDATE editorial_autopilot_runs SET status='needs_review',
+    reason='length_long',body_characters=2616,next_at=NULL,attempts=1 WHERE id=?`,
+    )
+    .bind(old.id)
+    .run();
+  assert.equal(
+    (await editorialOverview(env, at)).history[0].canRegenerate,
+    true,
+  );
+  const results = await Promise.allSettled([
+    regenerateEditorialRun(env, old.id, at),
+    regenerateEditorialRun(env, old.id, at),
+  ]);
+  assert.equal(
+    results.filter(({ status }) => status === "fulfilled").length,
+    1,
+  );
+  const archived = await db
+    .prepare(
+      `SELECT previous_reason,previous_characters FROM editorial_autopilot_recoveries
+     WHERE run_id=?`,
+    )
+    .bind(old.id)
+    .first();
+  assert.deepEqual(archived, {
+    previous_reason: "length_long",
+    previous_characters: 2616,
+  });
+  await runEditorialQueue(env, at, old.id);
+  const regenerated = (await editorialOverview(env)).latestDraft;
+  assert.equal(regenerated?.id, old.id);
+  assert.equal(regenerated?.date, old.date);
+  assert.equal(regenerated?.canRegenerate, false);
+  assert.equal(aiCalls, 2);
+  assert.equal(studioCalls, 1);
+});
+
 test(
   "real Studio Worker accepts a complete signed draft, preserves human changes on lost receipt and never publishes",
   {
@@ -923,6 +1133,9 @@ test(
       headers: { Cookie: cookie },
     });
     assert.match(await saved.text(), /Nota editorial humana/);
+    const lookup = await send(EDITORIAL_ARTICLES + "/" + run.id);
+    assert.equal(lookup.status, 200);
+    assert.equal(((await lookup.json()) as { revision: number }).revision, 2);
     assert.equal((await send("/integration/v1/publish", {})).status, 404);
     assert.equal(
       (
@@ -969,5 +1182,159 @@ test(
       .bind(studioDraft.id)
       .run();
     assert.equal((await send(EDITORIAL_ARTICLES, payload)).status, 410);
+    assert.equal((await send(EDITORIAL_ARTICLES + "/" + run.id)).status, 410);
+  },
+);
+
+test(
+  "real Studio receives a short draft with a literal-quote diagnostic and requires approval of the saved revision",
+  {
+    skip: !studioDir && "Provide EDITORIAL_STUDIO_DIR after building Studio",
+  },
+  async () => {
+    await studioDb.batch([
+      studioDb.prepare("DELETE FROM drafts"),
+      studioDb.prepare("DELETE FROM editorial_autopilot_receipts"),
+    ]);
+    await seedEditorial(db, sources);
+    const infer = env.AI!.run;
+    env.AI!.run = async (model, input) => {
+      const result = (await infer(model, input)) as { response: string };
+      const data = JSON.parse(result.response);
+      if (data.paragraphs) {
+        data.paragraphs[0] = "Uma hipótese para o projeto.";
+        data.paragraphs[4] = "O contraponto merece espaço na conversa.";
+      } else {
+        data.blocks[4].quotes[0].text =
+          "Trecho simulado que não ocorre literalmente na publicação.";
+      }
+      return { ...result, response: JSON.stringify(data) };
+    };
+    env.STUDIO = realStudio;
+    const run = await queueEditorialRun(env);
+    await runEditorialQueue(env, Date.now(), run.id);
+    const review = (await editorialOverview(env)).latestDraft;
+    assert.equal(review?.reviewState, "needs_review");
+    assert.ok(
+      review.findings.some((finding) => finding.rule === "length_short"),
+    );
+    assert.ok(
+      review.findings.some(
+        (finding) =>
+          finding.rule === "quote_not_literal" && finding.block === 4,
+      ),
+    );
+    assert.equal(review.status, "draft_created");
+    assert.equal((await editorialOverview(env)).counts.review, 1);
+    assert.equal(aiCalls, 2);
+    const saved = await db
+      .prepare("SELECT payload FROM editorial_autopilot_runs WHERE id=?")
+      .bind(run.id)
+      .first<{ payload: string }>();
+    const payload = parseEditorialArticle(JSON.parse(saved!.payload));
+    const send = async (input: typeof payload) =>
+      realStudio.fetch(
+        await sign(
+          new Request(studioOrigin + EDITORIAL_ARTICLES, {
+            method: "POST",
+            body: JSON.stringify(input),
+          }),
+          secret,
+        ),
+      );
+    assert.equal(
+      (await send({ ...payload, title: "Alteração indevida por reenvio" }))
+        .status,
+      409,
+    );
+
+    const login = await studioRuntime!.dispatchFetch(
+      studioOrigin + "/api/auth/sign-in/email",
+      {
+        method: "POST",
+        headers: { Origin: studioOrigin, "Content-Type": "application/json" },
+        body: JSON.stringify(admin),
+      },
+    );
+    assert.equal(login.status, 200);
+    const cookie = login.headers
+      .getSetCookie()
+      .map((header) => header.split(";")[0])
+      .join("; ");
+    const path = studioOrigin + "/api/drafts/" + review.studio!.id;
+    const write = (relative: string, method: string, body: object) =>
+      studioRuntime!.dispatchFetch(path + relative, {
+        method,
+        headers: {
+          Origin: studioOrigin,
+          Cookie: cookie,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+    const privateDraft = await studioRuntime!.dispatchFetch(path, {
+      headers: { Cookie: cookie },
+    });
+    const original = (await privateDraft.json()) as {
+      markdown: string;
+      revision: number;
+      sourceSha: string | null;
+      editorial: { state: string };
+    };
+    assert.equal(original.editorial.state, "needs_review");
+    assert.equal(original.sourceSha, null);
+    assert.match(original.markdown, /^status: draft$/m);
+    assert.equal(
+      (await write("/publish", "POST", { expectedRevision: 1, mode: "now" }))
+        .status,
+      409,
+    );
+    assert.equal(
+      (await write("/prepare-write", "POST", { expectedRevision: 1 })).status,
+      409,
+    );
+    const edited = original.markdown + "\nParágrafo revisado pelo editor.\n";
+    assert.equal(
+      (await write("", "PUT", { expectedRevision: 1, markdown: edited }))
+        .status,
+      200,
+    );
+    assert.equal(
+      (await write("/editorial-approval", "POST", { expectedRevision: 1 }))
+        .status,
+      409,
+    );
+    const approval = await write("/editorial-approval", "POST", {
+      expectedRevision: 2,
+    });
+    assert.equal(approval.status, 200);
+    assert.equal(
+      ((await approval.json()) as typeof original).editorial.state,
+      "approved",
+    );
+    assert.equal((await editorialOverview(env)).counts.review, 0);
+    const resent = await send(payload);
+    assert.equal(resent.status, 200);
+    assert.equal(((await resent.json()) as { revision: number }).revision, 2);
+    assert.equal(
+      (
+        await write("", "PUT", {
+          expectedRevision: 2,
+          markdown: edited + "\nNova revisão.\n",
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await write("/publish", "POST", {
+          expectedRevision: 3,
+          mode: "schedule",
+        })
+      ).status,
+      409,
+    );
+    assert.equal((await editorialOverview(env)).counts.review, 1);
+    assert.equal(outboundWrites, 0);
   },
 );

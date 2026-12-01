@@ -8,6 +8,7 @@ import {
   queueEditorialHomologation,
   dispatchEditorialHomologation,
   retryEditorialRun,
+  regenerateEditorialRun,
   runEditorialQueue,
   scheduledEditorial,
   refreshEditorialReserve,
@@ -43,6 +44,9 @@ import {
 import {
   brainBudget,
   listMemories,
+  brainBackupSchema,
+  exportBrainBackup,
+  importBrainBackup,
   prepareMemoryCreate,
   prepareMemoryChange,
   applyMemory,
@@ -299,15 +303,23 @@ app.use("/api/*", async (c, next) => {
   }
   await next();
 });
-app.use(
-  "/api/jarvis/*",
-  bodyLimit({
-    maxSize: 4096,
-    onError: () => {
-      throw new ApiFault(413, "payload_too_large", "Corpo limitado a 4 KiB.");
-    },
-  }),
-);
+const jarvisBodyLimit = bodyLimit({
+  maxSize: 4096,
+  onError: () => {
+    throw new ApiFault(413, "payload_too_large", "Corpo limitado a 4 KiB.");
+  },
+});
+const brainBackupBodyLimit = bodyLimit({
+  maxSize: 2 * 1024 * 1024,
+  onError: () => {
+    throw new ApiFault(413, "payload_too_large", "O backup do Jarvis excede 2 MiB.");
+  },
+});
+app.use("/api/jarvis/*", async (c, next) => {
+  if (c.req.path === "/api/jarvis/brain/backup" && c.req.method === "POST")
+    return brainBackupBodyLimit(c, next);
+  return jarvisBodyLimit(c, next);
+});
 app.get("/api/jarvis/conversation", async (c) => {
   const scope = await dialogueScope(c.req.raw);
   if (!scope) throw new ApiFault(401, "unauthorized", "Sessão expirada.");
@@ -394,6 +406,21 @@ app.get("/api/jarvis/brain", async (c) => {
       memorySearchSchema.parse(c.req.query()),
     ),
   });
+});
+app.get("/api/jarvis/brain/backup", async (c) => {
+  const backup = await exportBrainBackup(c.env);
+  return new Response(JSON.stringify(backup), {
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "content-disposition": 'attachment; filename="jarvis-brain-backup.json"',
+      "cache-control": "private, no-store",
+    },
+  });
+});
+app.post("/api/jarvis/brain/backup", async (c) => {
+  const input = await json(c, brainBackupSchema);
+  await brainBudget(c.env, new TextEncoder().encode(JSON.stringify(input)).byteLength);
+  return c.json(await importBrainBackup(c.env, input));
 });
 app.post("/api/jarvis/brain", async (c) => {
   await brainBudget(c.env);
@@ -865,6 +892,13 @@ app.post("/api/editorial-autopilot/runs/:id/retry", async (c) => {
   if (!editorialId.test(id))
     throw new ApiFault(400, "invalid_run", "Execução inválida.");
   const queued = await retryEditorialRun(c.env, id);
+  return c.json(await processRequestedEditorial(c.env, queued), 202);
+});
+app.post("/api/editorial-autopilot/runs/:id/regenerate", async (c) => {
+  const id = c.req.param("id");
+  if (!editorialId.test(id))
+    throw new ApiFault(400, "invalid_run", "Execução inválida.");
+  const queued = await regenerateEditorialRun(c.env, id);
   return c.json(await processRequestedEditorial(c.env, queued), 202);
 });
 app.get("/api/integrations/weekly", async (c) =>

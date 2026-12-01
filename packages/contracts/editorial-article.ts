@@ -2,6 +2,7 @@
 export const EDITORIAL_VERSION = "editorial-1.0" as const;
 export const EDITORIAL_ARTICLES = "/integration/v1/editorial-drafts";
 export const EDITORIAL_MEMORY = "/integration/v1/editorial-memory";
+export const EDITORIAL_REVIEW_QUEUE = "/integration/v1/editorial-review-queue";
 export const editorialCategories = [
   "identidade-visual",
   "branding",
@@ -29,6 +30,38 @@ export type EditorialMemory = {
   summary: string;
   argument: string;
 };
+export const editorialRules = {
+  length_short: "Corpo com menos de 1.900 caracteres.",
+  length_long: "Corpo com mais de 2.000 caracteres.",
+  citation_missing: "Uma das referências selecionadas não foi citada no corpo.",
+  citation_invalid: "Marcador de fonte inválido ou fora do corpo.",
+  quotation: "Aspas ou depoimento pessoal exigem revisão.",
+  unsafe_content: "O conteúdo viola as restrições de segurança ou formato.",
+  copied_evidence: "Trecho extenso coincide com a evidência autorizada.",
+  factual_number: "Número ou data sem suporte no material indicado.",
+  factual_scope: "A afirmação conflita com uma limitação da fonte.",
+  unsupported_claim: "O verificador encontrou uma alegação sem suporte.",
+  interpretation_claim:
+    "O bloco interpretativo contém uma possível alegação factual ou citação.",
+  quote_missing: "Falta um trecho literal de uma fonte citada no bloco.",
+  quote_not_literal:
+    "O trecho indicado pelo verificador não coincide literalmente com a fonte.",
+  technical_support: "Termo técnico sem apoio literal no trecho indicado.",
+  verification_format:
+    "O verificador não devolveu um parecer completo para todos os blocos.",
+  verification_unavailable: "A checagem factual automática não terminou.",
+  language: "O idioma do texto exige revisão.",
+  coherence: "O verificador sinalizou um problema de coerência.",
+} as const;
+export type EditorialFinding = {
+  rule: keyof typeof editorialRules;
+  block?: number;
+  source?: number;
+};
+export type EditorialReview = {
+  state: "needs_review";
+  findings: EditorialFinding[];
+};
 export type EditorialArticle = EditorialMemory & {
   version: typeof EDITORIAL_VERSION;
   origin: "lastro-autopilot";
@@ -38,6 +71,7 @@ export type EditorialArticle = EditorialMemory & {
   category: (typeof editorialCategories)[number];
   markdown: string;
   references: EditorialReference[];
+  review?: EditorialReview;
   generation: {
     model: string;
     verificationModel: string;
@@ -153,9 +187,57 @@ export const EDITORIAL_PROMPT_VERSION = "lastro-editorial-1.3";
 export const EDITORIAL_MIN_CHARACTERS = 1900;
 export const EDITORIAL_MAX_CHARACTERS = 2000;
 
+export const criticalEditorialRules = new Set<EditorialFinding["rule"]>([
+  "citation_invalid",
+  "unsafe_content",
+  "copied_evidence",
+  "factual_number",
+  "factual_scope",
+  "unsupported_claim",
+]);
+
+export function editorialFindingLabel(finding: EditorialFinding) {
+  const block = finding.block;
+  const label =
+    block === undefined
+      ? ""
+      : (["Título", "Resumo", "Tese"][block] ?? `Bloco ${block - 2} do corpo`) +
+        " · ";
+  const source =
+    finding.source === undefined ? "" : ` Fonte S${finding.source}.`;
+  return label + editorialRules[finding.rule] + source;
+}
+
+function validReview(review: EditorialReview, sourceCount: number) {
+  return (
+    record(review, ["state", "findings"]) &&
+    review.state === "needs_review" &&
+    Array.isArray(review.findings) &&
+    review.findings.length > 0 &&
+    review.findings.length <= 120 &&
+    review.findings.every(
+      (f) =>
+        record(f, [
+          "rule",
+          ...(f?.block === undefined ? [] : ["block"]),
+          ...(f?.source === undefined ? [] : ["source"]),
+        ]) &&
+        Object.hasOwn(editorialRules, f.rule) &&
+        !criticalEditorialRules.has(f.rule) &&
+        (f.block === undefined ||
+          (Number.isInteger(f.block) && f.block >= 0 && f.block < 24)) &&
+        (f.source === undefined ||
+          (Number.isInteger(f.source) &&
+            f.source >= 1 &&
+            f.source <= sourceCount)),
+    )
+  );
+}
+
 export function editorialBodyCharacters(body: string) {
   const visible = body
     .normalize("NFC")
+    .replace(/(?<=[\p{L}\p{N}])(?:\[S[1-3]\])+(?=[\p{L}\p{N}])/gu, " ")
     .replace(/\[S[1-3]\]/g, "")
     .replace(/^ {0,3}#{1,6}[ \t]+/gm, "")
     .replace(/^( {0,3})(?:[-+*]|\d+[.)]|>)[ \t]+/gm, "$1")
@@ -165,38 +247,55 @@ export function editorialBodyCharacters(body: string) {
   return [...visible].length;
 }
 
-export function editorialBodyValid(
-  body: string,
-  legacy = false,
-  sourceCount = 3,
-) {
-  if (
-    body.length > 10000 ||
-    /[\u0000-\u0008\u000b-\u001f\u007f<>{}`\\]|https?:|www\.|!\[|\]\s*\(|^\s*\[[^\]]+\]:|^\s*(?:---+|===+)\s*$/im.test(
+export function editorialBodySafe(body: string) {
+  return (
+    body.length <= 10000 &&
+    body.trim().length > 0 &&
+    !/^ {0,3}#(?:[ \t]|$)/m.test(body) &&
+    !/[\u0000-\u0008\u000b-\u001f\u007f<>{}`\\]|https?:|www\.|!\[|\]\s*\(|^\s*\[[^\]]+\]:|^\s*(?:---+|===+)\s*$/im.test(
       body,
     )
-  )
-    return false;
+  );
+}
+
+export function editorialBodyFindings(
+  body: string,
+  sourceCount: number,
+  legacy = false,
+): EditorialFinding[] {
+  const findings: EditorialFinding[] = [];
+  if (!editorialBodySafe(body)) findings.push({ rule: "unsafe_content" });
   const characters = editorialBodyCharacters(body);
   const words = legacy
     ? (body
         .replace(/\[S[1-3]\]/g, "")
         .match(/[\p{L}\p{N}]+(?:[-’'][\p{L}\p{N}]+)*/gu)?.length ?? 0)
     : 0;
-  const cites = [...body.matchAll(/\[S\d[^\]\n]*\]/gi)].map(
+  const cites = [...body.matchAll(/\[S\d[^\]\n]*(?:\]|$)/gim)].map(
     (match) => match[0],
   );
-  return (
-    (legacy
-      ? words >= 600 && words <= 900
-      : characters >= EDITORIAL_MIN_CHARACTERS &&
-        characters <= EDITORIAL_MAX_CHARACTERS) &&
-    !body.startsWith("# ") &&
-    cites.every(
-      (cite) => /^\[S[1-3]\]$/.test(cite) && Number(cite[2]) <= sourceCount,
-    ) &&
-    new Set(cites).size === sourceCount
-  );
+  if (legacy ? words < 600 : characters < EDITORIAL_MIN_CHARACTERS)
+    findings.push({ rule: "length_short" });
+  if (legacy ? words > 900 : characters > EDITORIAL_MAX_CHARACTERS)
+    findings.push({ rule: "length_long" });
+  if (
+    cites.some(
+      (cite) => !/^\[S[1-3]\]$/.test(cite) || Number(cite[2]) > sourceCount,
+    )
+  )
+    findings.push({ rule: "citation_invalid" });
+  for (let source = 1; source <= sourceCount; source++)
+    if (!cites.includes(`[S${source}]`))
+      findings.push({ rule: "citation_missing", source });
+  return findings;
+}
+
+export function editorialBodyValid(
+  body: string,
+  legacy = false,
+  sourceCount = 3,
+) {
+  return editorialBodyFindings(body, sourceCount, legacy).length === 0;
 }
 export function parseEditorialArticle(value: unknown): EditorialArticle {
   const article = value as EditorialArticle;
@@ -214,6 +313,7 @@ export function parseEditorialArticle(value: unknown): EditorialArticle {
       "markdown",
       "references",
       "generation",
+      ...(article?.review === undefined ? [] : ["review"]),
     ]) ||
     article.version !== EDITORIAL_VERSION ||
     article.origin !== "lastro-autopilot" ||
@@ -241,6 +341,8 @@ export function parseEditorialArticle(value: unknown): EditorialArticle {
       article.references.length ||
     new Set(article.references.map((r) => r.url)).size !==
       article.references.length ||
+    (article.review !== undefined &&
+      !validReview(article.review, article.references.length)) ||
     !record(article.generation, [
       "model",
       "verificationModel",
@@ -258,14 +360,20 @@ export function parseEditorialArticle(value: unknown): EditorialArticle {
   )
     throw Error("invalid_editorial_article");
   const references = editorialReferences(article.references);
+  const findings = editorialBodyFindings(
+    article.markdown.slice(0, -references.length),
+    article.references.length,
+    ["lastro-editorial-1.0", "lastro-editorial-1.1"].includes(
+      article.generation.promptVersion,
+    ),
+  );
   if (
     !article.markdown.endsWith(references) ||
-    !editorialBodyValid(
-      article.markdown.slice(0, -references.length),
-      ["lastro-editorial-1.0", "lastro-editorial-1.1"].includes(
-        article.generation.promptVersion,
-      ),
-      article.references.length,
+    findings.some(
+      ({ rule, source }) =>
+        !article.review?.findings.some(
+          (f) => f.rule === rule && f.source === source,
+        ),
     )
   )
     throw Error("invalid_editorial_markdown");

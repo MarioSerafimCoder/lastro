@@ -1,6 +1,9 @@
 import { z } from "zod";
 import {
   editorialBodyCharacters,
+  editorialBodyFindings,
+  editorialBodySafe,
+  type EditorialFinding,
   editorialBodyValid,
   EDITORIAL_MAX_CHARACTERS,
   EDITORIAL_MIN_CHARACTERS,
@@ -61,12 +64,13 @@ export function reserveEditorialBudget(
   );
 }
 
-const generationSchema = z.strictObject({
+export const generationSchema = z.strictObject({
   title: z.string().trim().min(1).max(160),
   summary: z.string().trim().min(1).max(300),
   argument: z.string().trim().min(1).max(600),
   markdown: z.string().trim().min(1).max(10000),
 });
+type GeneratedArticle = z.infer<typeof generationSchema>;
 const generationOutputSchema = generationSchema
   .omit({ markdown: true })
   .extend({
@@ -173,17 +177,25 @@ async function infer(
     providerNeurons: output?.usage?.neurons ?? null,
     calculatedNeurons: stats?.neurons ?? null,
   };
+  const value = output?.response ?? output?.choices?.[0]?.message?.content;
+  const rawOutput =
+    phase === "generation" && value != null
+      ? (typeof value === "string" ? value : JSON.stringify(value)).slice(
+          0,
+          32000,
+        )
+      : null;
   if (
     (usage.completionTokens ?? 0) >= config.outputTokens ||
     output?.choices?.[0]?.finish_reason === "length"
   )
-    return { value: null, usage };
-  const value = output?.response ?? output?.choices?.[0]?.message?.content;
-  if (typeof value !== "string") return { value: value ?? null, usage };
+    return { value: null, usage, rawOutput };
+  if (typeof value !== "string")
+    return { value: value ?? null, usage, rawOutput };
   try {
-    return { value: JSON.parse(value), usage };
+    return { value: JSON.parse(value), usage, rawOutput };
   } catch {
-    return { value: null, usage };
+    return { value: null, usage, rawOutput };
   }
 }
 
@@ -213,12 +225,23 @@ function copied(body: string, evidence: string) {
 const citationIds = (text: string) =>
   [...text.matchAll(/\[S([1-3])\]/g)].map((match) => +match[1]);
 const removeCitations = (text: string) => text.replace(/\[S[1-3]\]/g, "");
-function factualErrors(text: string, evidence: string) {
-  return (
-    anchorErrors(text, evidence).length || scopeErrors(text, evidence).length
-  );
+function factualFindings(
+  text: string,
+  evidence: string,
+  block: number,
+): EditorialFinding[] {
+  return [
+    ...anchorErrors(text, evidence).map(() => ({
+      rule: "factual_number" as const,
+      block,
+    })),
+    ...scopeErrors(text, evidence).map(() => ({
+      rule: "factual_scope" as const,
+      block,
+    })),
+  ];
 }
-function articleBlocks(article: z.infer<typeof generationSchema>) {
+export function articleBlocks(article: z.infer<typeof generationSchema>) {
   return [
     article.title,
     article.summary,
@@ -229,36 +252,59 @@ function articleBlocks(article: z.infer<typeof generationSchema>) {
       .filter(Boolean),
   ];
 }
+export function inspectGeneratedArticle(
+  article: z.infer<typeof generationSchema>,
+  sources: SourceEvidence[],
+): EditorialFinding[] {
+  const findings = editorialBodyFindings(article.markdown, sources.length);
+  const blocks = articleBlocks(article);
+  if (blocks.length > 24) return [...findings, { rule: "unsafe_content" }];
+  const allEvidence = sources.map((s) => s.text).join("\n");
+  for (const [index, block] of blocks.entries()) {
+    const citations = citationIds(block);
+    const text = removeCitations(block);
+    if (
+      (index < 3 && /\[S\d/i.test(block)) ||
+      citations.some((n) => n > sources.length)
+    ) {
+      findings.push({ rule: "citation_invalid", block: index });
+      continue;
+    }
+    const evidence = citations.length
+      ? citations.map((n) => sources[n - 1].text).join("\n")
+      : allEvidence;
+    if (injectionPattern.test(text))
+      findings.push({ rule: "unsafe_content", block: index });
+    // An uncited opinion should not inherit unrelated limitations from all
+    // sources. The independent verifier still checks every uncited block.
+    findings.push(
+      ...(citations.length
+        ? factualFindings(text, evidence, index)
+        : anchorErrors(text, evidence).map(() => ({
+            rule: "factual_number" as const,
+            block: index,
+          }))),
+    );
+    if (
+      /["“”]|\b(?:eu trabalhei|eu pesquisei|eu vivi|na minha carreira|na minha experiencia)\b/i.test(
+        folded(text),
+      )
+    )
+      findings.push({ rule: "quotation", block: index });
+    if (sources.some((source) => copied(text, source.text)))
+      findings.push({ rule: "copied_evidence", block: index });
+  }
+  return findings;
+}
+
 export function validateGeneratedArticle(
   raw: unknown,
   sources: SourceEvidence[],
 ) {
   const article = generationSchema.safeParse(raw).data;
-  if (!article || !editorialBodyValid(article.markdown, false, sources.length))
-    return null;
-  const blocks = articleBlocks(article);
-  const allEvidence = sources.map((s) => s.text).join("\n");
-  if (
-    blocks.length > 24 ||
-    blocks.some((block) => {
-      const citations = citationIds(block);
-      if (citations.some((n) => n > sources.length)) return true;
-      const text = removeCitations(block);
-      const evidence = citations.length
-        ? citations.map((n) => sources[n - 1].text).join("\n")
-        : allEvidence;
-      return (
-        injectionPattern.test(text) ||
-        factualErrors(text, evidence) ||
-        /["“”]|\b(?:eu trabalhei|eu pesquisei|eu vivi|na minha carreira|na minha experiencia)\b/i.test(
-          folded(text),
-        ) ||
-        sources.some((source) => copied(text, source.text))
-      );
-    })
-  )
-    return null;
-  return article;
+  return article && !inspectGeneratedArticle(article, sources).length
+    ? article
+    : null;
 }
 
 const technicalTerms =
@@ -266,54 +312,121 @@ const technicalTerms =
 const categoricalClaim =
   /\b(?:sempre|nunca|sem excecao|todas? as (?:empresas|plataformas|pessoas|ferramentas)|todos os (?:modelos|sistemas|artistas))\b/;
 
+export function inspectEditorialReport(
+  raw: unknown,
+  article: z.infer<typeof generationSchema>,
+  sources: SourceEvidence[],
+): EditorialFinding[] {
+  const report = verificationSchema.safeParse(raw).data;
+  const blocks = articleBlocks(article);
+  if (!report) {
+    const partial = z
+      .object({
+        blocks: z
+          .array(
+            z.object({
+              index: z
+                .number()
+                .int()
+                .min(0)
+                .max(blocks.length - 1),
+              verdict: z.string(),
+            }),
+          )
+          .max(24),
+      })
+      .safeParse(raw).data;
+    return [
+      { rule: "verification_format" },
+      ...(partial?.blocks
+        .filter(({ verdict }) => verdict === "unsupported")
+        .map(({ index }) => ({
+          rule: "unsupported_claim" as const,
+          block: index,
+        })) ?? []),
+    ];
+  }
+  const findings: EditorialFinding[] = [];
+  if (!report.portuguese) findings.push({ rule: "language" });
+  if (!report.coherent) findings.push({ rule: "coherence" });
+  if (
+    report.blocks.length !== blocks.length ||
+    new Set(report.blocks.map((b) => b.index)).size !== blocks.length
+  )
+    findings.push({ rule: "verification_format" });
+  for (const { index, verdict, quotes } of report.blocks) {
+    if (index >= blocks.length) {
+      findings.push({ rule: "verification_format" });
+      continue;
+    }
+    if (verdict === "unsupported") {
+      findings.push({ rule: "unsupported_claim", block: index });
+      continue;
+    }
+    const text = removeCitations(blocks[index]);
+    const cites = new Set(citationIds(blocks[index]));
+    const technical = folded(text).match(technicalTerms) ?? [];
+    if (verdict === "interpretation") {
+      if (
+        cites.size ||
+        quotes.length ||
+        numericAnchors(text).size ||
+        technical.length ||
+        categoricalClaim.test(folded(text))
+      )
+        findings.push({ rule: "interpretation_claim", block: index });
+      continue;
+    }
+
+    const literal = quotes.filter(({ source, text: quote }) => {
+      const cited = sources[source - 1];
+      if (!cited || (cites.size && !cites.has(source))) {
+        findings.push({ rule: "quote_missing", block: index });
+        return false;
+      }
+      if (!normalized(cited.text).includes(normalized(quote))) {
+        findings.push({ rule: "quote_not_literal", block: index, source });
+        return false;
+      }
+      return true;
+    });
+    if (!quotes.length) findings.push({ rule: "quote_missing", block: index });
+    for (const source of cites)
+      if (!literal.some((q) => q.source === source))
+        findings.push({ rule: "quote_missing", block: index, source });
+    if (
+      technical.some(
+        (term) =>
+          !literal.some(({ text: quote }) =>
+            (folded(quote).match(technicalTerms) ?? []).some(
+              (word) => word === term,
+            ),
+          ),
+      )
+    )
+      findings.push({ rule: "technical_support", block: index });
+    if (literal.length) {
+      const citedEvidence = literal
+        .map(({ source }) => sources[source - 1].text)
+        .join("\n");
+      const quoteEvidence = literal.map(({ text: quote }) => quote).join(" ");
+      findings.push(...factualFindings(text, citedEvidence, index));
+      if (
+        anchorErrors(text, quoteEvidence).length &&
+        !anchorErrors(text, citedEvidence).length
+      )
+        findings.push({ rule: "quote_missing", block: index });
+    }
+  }
+  return findings;
+}
+
 export function validateEditorialReport(
   raw: unknown,
   article: z.infer<typeof generationSchema>,
   sources: SourceEvidence[],
 ) {
-  const report = verificationSchema.safeParse(raw).data;
-  const blocks = articleBlocks(article);
-  if (
-    !report?.portuguese ||
-    !report.coherent ||
-    report.blocks.length !== blocks.length ||
-    new Set(report.blocks.map((b) => b.index)).size !== blocks.length
-  )
-    return false;
-  return report.blocks.every(({ index, verdict, quotes }) => {
-    if (index >= blocks.length || verdict === "unsupported") return false;
-    const text = removeCitations(blocks[index]);
-    const cites = new Set(citationIds(blocks[index]));
-    const technical = folded(text).match(technicalTerms) ?? [];
-    if (verdict === "interpretation")
-      return (
-        !cites.size &&
-        !quotes.length &&
-        !numericAnchors(text).size &&
-        !technical.length &&
-        !categoricalClaim.test(folded(text))
-      );
-    return (
-      quotes.length > 0 &&
-      technical.every((term) =>
-        quotes.some((quote) =>
-          (folded(quote.text).match(technicalTerms) ?? []).some(
-            (word) => word === term,
-          ),
-        ),
-      ) &&
-      [...cites].every((cite) =>
-        quotes.some(({ source }) => cite === source),
-      ) &&
-      quotes.every(
-        ({ source, text: quote }) =>
-          (!cites.size || cites.has(source)) &&
-          source <= sources.length &&
-          normalized(sources[source - 1].text).includes(normalized(quote)),
-      ) &&
-      !factualErrors(text, quotes.map((quote) => quote.text).join(" "))
-    );
-  });
+  return inspectEditorialReport(raw, article, sources).length === 0;
 }
 
 export function editorialVerificationFindings(value: unknown) {
@@ -341,6 +454,11 @@ export async function generateEditorialArticle(
   theme: string,
   sources: SourceEvidence[],
   utcDay: string,
+  checkpoint?: (generation: {
+    original: GeneratedArticle | null;
+    raw: { output: string } | null;
+    usage: InferenceUsage | null;
+  }) => Promise<void>,
 ) {
   const result = await infer(
     env,
@@ -354,18 +472,27 @@ Retorne JSON com title, summary, argument, paragraphs e expansions. Use cinco pa
     utcDay,
   );
   const generated = generationOutputSchema.safeParse(result.value).data;
-  if (!generated) return { ...result, value: null };
+  const raw = result.rawOutput == null ? null : { output: result.rawOutput };
+  if (!generated) {
+    await checkpoint?.({ original: null, raw, usage: result.usage });
+    return { ...result, original: null, value: null };
+  }
   const { paragraphs, expansions = [], ...metadata } = generated;
   // Some models return a Markdown heading as its own array entry.
   // Attach it to the following paragraph before counting prose blocks.
   const markdown = paragraphs
     .join("\n\n")
+    .replace(/\r\n?/g, "\n")
     .replace(/^(#{2,3} [^\n]+)\n\n(?=[^#\n])/gm, "$1\n");
   const blocks = markdown.split(/\n\s*\n/);
-  if (blocks.length < 5 || blocks.length > 12)
-    return { ...result, value: null };
+  const original =
+    generationSchema.safeParse({ ...metadata, markdown }).data ?? null;
+  await checkpoint?.({ original, raw, usage: result.usage });
+  if (!original || blocks.length < 5 || blocks.length > 12)
+    return { ...result, original, value: null };
   return {
     ...result,
+    original,
     value: {
       ...metadata,
       markdown: fitEditorialBody(blocks, expansions, sources.length),
@@ -423,6 +550,7 @@ function fitEditorialBody(
   sourceCount: number,
 ) {
   const body = blocks.join("\n\n");
+  if (!editorialBodySafe(body)) return body;
   const characters = editorialBodyCharacters(body);
   if (characters > EDITORIAL_MAX_CHARACTERS)
     return trimEditorialBody(blocks, body, characters, sourceCount);
@@ -547,6 +675,7 @@ export function editorialPayload(
   category: EditorialArticle["category"],
   article: z.infer<typeof generationSchema>,
   sources: SourceEvidence[],
+  findings: EditorialFinding[] = [],
 ) {
   const titleSlug = folded(article.title)
     .replace(/[^a-z0-9]+/g, "-")
@@ -559,6 +688,7 @@ export function editorialPayload(
     editorialDate,
     category,
     references,
+    ...(findings.length ? { review: { state: "needs_review", findings } } : {}),
     version: EDITORIAL_VERSION,
     origin: "lastro-autopilot",
     slug: `${titleSlug || "artigo"}-${editorialDate}`,

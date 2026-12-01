@@ -13,6 +13,8 @@ import {
   listMemories,
   memoryById,
   brainBudget,
+  exportBrainBackup,
+  importBrainBackup,
 } from "../src/jarvis-brain";
 import {
   loadDialogue,
@@ -204,6 +206,29 @@ test("explicit memory survives a new authenticated session without saving ordina
   for (const row of snapshots.results)
     assert.equal(JSON.parse(row.snapshot_json).context.memoryCommand, null);
 });
+test("Jarvis D1 backup restores versioned memories additively and rejects conflicts", async () => {
+  const original = (await create(draft("Memória exportada com versão preservada.")))!;
+  const backup = await exportBrainBackup(env);
+  assert.equal(backup.memories.length, 1);
+  assert.equal("driveId" in backup.memories[0], false);
+  await env.DB.prepare("DELETE FROM jarvis_brain WHERE id=?").bind(original.id).run();
+
+  assert.deepEqual(await importBrainBackup(env, backup), { imported: 1, alreadyPresent: 0 });
+  const restored = await memoryById(env, original.id);
+  assert.equal(restored.version, original.version);
+  assert.equal(restored.driveId, null);
+  assert.equal(restored.sync, "local");
+  assert.deepEqual(await importBrainBackup(env, backup), { imported: 0, alreadyPresent: 1 });
+
+  const conflict = structuredClone(backup);
+  conflict.memories[0].draft.summary = "Conteúdo de backup divergente.";
+  await assert.rejects(() => importBrainBackup(env, conflict), /conteúdo diferente/);
+  assert.equal((await memoryById(env, original.id)).summary, original.summary);
+  await assert.rejects(
+    () => importBrainBackup(env, { ...backup, unexpected: true }),
+    /Unrecognized key/,
+  );
+});
 test("specific proposal approval and rejection; unrelated yes never saves", async () => {
   const c = await chat();
   await c.send("sim");
@@ -389,6 +414,8 @@ test("all private brain/Drive endpoints require Lastro authentication and reject
   for (const [path, method] of [
     ["brain", "GET"],
     ["brain", "POST"],
+    ["brain/backup", "GET"],
+    ["brain/backup", "POST"],
     ["drive", "GET"],
     ["drive/oauth", "POST"],
     ["brain/" + crypto.randomUUID() + "/sync", "POST"],

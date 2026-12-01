@@ -321,6 +321,15 @@ export function repeatsArticle(
   );
 }
 
+export function editorialCombination(references: EditorialReference[]) {
+  return JSON.stringify(references.map(({ url }) => url).sort());
+}
+
+export type EditorialSourceHistory = {
+  rejected: ReadonlySet<string>;
+  recentThemes: ReadonlyMap<string, number>;
+};
+
 export function selectEditorialSources(
   candidates: SourceEvidence[],
   history: EditorialMemory[],
@@ -328,6 +337,7 @@ export function selectEditorialSources(
   at: number,
   trendTitles: string[] = [],
   allowRetroactive = false,
+  sourceHistory?: EditorialSourceHistory,
 ): TopicSelection | null {
   const usedUrls = new Set(used.map((ref) => ref.url));
   const frequency = new Map<string, number>();
@@ -446,6 +456,14 @@ export function selectEditorialSources(
       // A pair needs direct evidence in both publications and shared subject
       // matter in the excerpts, beyond a match on a generic headline topic.
       if (group.length === 2 && (direct.length < 2 || overlap < 0.045)) return;
+      if (
+        sourceHistory?.rejected.has(
+          editorialCombination(
+            group.map(({ candidate }) => candidate.reference),
+          ),
+        )
+      )
+        return;
       const current = direct.filter(
         (s) => at - Date.parse(s.candidate.reference.publishedAt) <= 7 * day,
       );
@@ -472,7 +490,8 @@ export function selectEditorialSources(
         group.reduce((total, s) => total + s.score, 0) +
         8 * focus +
         6 * overlap +
-        (primary ? 8 : 0);
+        (primary ? 8 : 0) -
+        Math.min(1800, 600 * (sourceHistory?.recentThemes.get(theme) ?? 0));
       if (!best || score > best.score)
         best = {
           theme,

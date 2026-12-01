@@ -527,7 +527,7 @@ export async function ingestSource(
           env.DB,
           `SELECT iq.id,iq.payload_json,iq.first_seen_at,EXISTS(SELECT 1 FROM contents c WHERE c.source_id=iq.source_id AND c.editorial_status='pending' AND (
         iq.canonical_url IS NULL OR c.canonical_url=iq.canonical_url OR EXISTS(SELECT 1 FROM content_identifiers ci JOIN json_each(iq.payload_json,'$.identifiers') j
-        ON ci.scheme=json_extract(j.value,'$.scheme') AND ci.value=CASE WHEN ci.scheme='source_guid' THEN iq.source_id||':'||json_extract(j.value,'$.value') ELSE json_extract(j.value,'$.value') END
+        ON ci.scheme=json_extract(j.value,'$.scheme') AND ci.value=CASE WHEN json_extract(j.value,'$.scheme')='source_guid' THEN iq.source_id||':'||json_extract(j.value,'$.value') ELSE json_extract(j.value,'$.value') END
         WHERE ci.content_id=c.id))) existing_pending FROM ingestion_queue iq WHERE iq.source_id=? ORDER BY iq.id LIMIT ?`,
           sourceId,
           env.INGEST_BATCH_SIZE === "1" ? 1 : 2,

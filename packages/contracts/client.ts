@@ -130,6 +130,11 @@ export function createLastroClient(
         `/editorial-autopilot/runs/${encodeURIComponent(id)}/retry`,
         "POST",
       ),
+    regenerateEditorialRun: (id: string) =>
+      request<EditorialRun>(
+        `/editorial-autopilot/runs/${encodeURIComponent(id)}/regenerate`,
+        "POST",
+      ),
     integrationOverview: () =>
       request<import("./integration").IntegrationOverview>(
         "/integrations/overview",

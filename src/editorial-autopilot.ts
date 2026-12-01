@@ -2,12 +2,16 @@ import { z } from "zod";
 import {
   EDITORIAL_ARTICLES,
   EDITORIAL_MEMORY,
+  EDITORIAL_REVIEW_QUEUE,
   EDITORIAL_VERSION,
   editorialId,
+  criticalEditorialRules,
+  editorialFindingLabel,
+  type EditorialFinding,
+  parseEditorialArticle,
   editorialBodyCharacters,
   editorialReferences,
   EDITORIAL_MIN_CHARACTERS,
-  EDITORIAL_MAX_CHARACTERS,
   editorialUrl,
   type EditorialArticle,
   type EditorialMemory,
@@ -28,6 +32,9 @@ import { editorialDay } from "./schedule";
 import { googleTrends, googleTrendsStatus } from "./google-trends";
 import {
   editorialCandidates,
+  editorialCombination,
+  type SourceEvidence,
+  type EditorialSourceHistory,
   inspectEditorialCandidates,
   repeatsArticle,
   selectEditorialSources,
@@ -41,12 +48,12 @@ import {
   EDITORIAL_RESERVATION,
   completeEditorialArticle,
   measuredEditorialCost,
-  editorialReportHasFormat,
+  generationSchema,
+  inspectGeneratedArticle,
+  inspectEditorialReport,
   editorialVerificationFindings,
   generateEditorialArticle,
   reserveEditorialBudget,
-  validateEditorialReport,
-  validateGeneratedArticle,
   verifyEditorialArticle,
 } from "./editorial-generation";
 
@@ -56,6 +63,11 @@ const leaseMs = 16 * 60_000; // Scheduled Workers can live up to 15 minutes.
 const reasons = {
   sources:
     "O Radar ainda não encontrou referências autorizadas de publicações independentes que sustentem a mesma pauta.",
+  sources_exhausted:
+    "As combinações viáveis foram usadas ou rejeitadas recentemente. Aguardando novas evidências.",
+  editorial_review: "O rascunho requer revisão editorial.",
+  critical:
+    "O conteúdo foi isolado por falta de suporte factual ou por restrição de segurança.",
   memory: "O Studio não conseguiu fornecer a memória editorial.",
   budget: "Orçamento de Workers AI indisponível.",
   repeat: "Título ou argumento muito próximo de um texto recente.",
@@ -86,6 +98,20 @@ type RunRow = {
   verified_payload_sha256: string | null;
   release_at: number;
   relevance: EditorialRun["relevance"] | null;
+  category: EditorialArticle["category"] | null;
+  draft_json: string | null;
+  draft_original: string | null;
+  content_version: number;
+  generation_usage: string | null;
+  completion_usage: string | null;
+  verification_usage: string | null;
+  budget_day: string | null;
+  completion_started: number | null;
+  verification_started: number | null;
+  verification_json: string | null;
+  diagnostics: string | null;
+  recovery_requested_at: number | null;
+  delivery_started: number | null;
   id: string;
   editorial_date: string;
   status: EditorialRunStatus;
@@ -120,6 +146,10 @@ const receiptSchema = z.strictObject({
   revision: z.number().int().positive(),
   adminUrl: z.string(),
 });
+const reviewQueueSchema = z.strictObject({
+  version: z.literal(EDITORIAL_VERSION),
+  pending: z.number().int().nonnegative(),
+});
 const available = (env: Env) =>
   env.EDITORIAL_AUTOPILOT_FREE_CONFIRMED === "true" &&
   !!env.AI &&
@@ -135,8 +165,9 @@ const payloadDigest = async (payload: string) =>
   )
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
+const editorialStart = (date: string) => Date.parse(date + "T08:00:00-03:00");
 export function nextEditorialExecution(at: number) {
-  const today = Date.parse(editorialDay(at) + "T08:00:00-03:00");
+  const today = editorialStart(editorialDay(at));
   return today > at ? today : today + 86400000;
 }
 function checkAvailable(env: Env) {
@@ -147,13 +178,52 @@ function checkAvailable(env: Env) {
       "Configure Workers AI, franquia e integração com o Studio para usar o autopiloto.",
     );
 }
+const researchRetryReasons: Reason[] = [
+  "sources",
+  "sources_exhausted",
+  "memory",
+  "budget",
+  "technical",
+];
 const canRetry = (run: RunRow, today: string) =>
   (run.status === "failed" || run.status === "skipped") &&
-  (run.attempts < maxAttempts || run.reason === "sources") &&
   (run.payload
-    ? ["studio", "authentication", "conflict"].includes(run.reason ?? "")
-    : run.editorial_date === today &&
-      ["sources", "memory", "budget", "technical"].includes(run.reason ?? ""));
+    ? ["studio", "authentication"].includes(run.reason ?? "")
+    : run.draft_json
+      ? run.reason === "technical"
+      : (run.editorial_date === today || !!run.recovery_requested_at) &&
+        (run.attempts < maxAttempts ||
+          run.reason === "sources" ||
+          run.reason === "sources_exhausted") &&
+        run.reason !== null &&
+        researchRetryReasons.includes(run.reason));
+
+const legacyRecoveryReasons: Reason[] = [
+  "length",
+  "length_long",
+  "verification",
+  "verification_format",
+  "generation_format",
+  "generation",
+  "interrupted",
+  "repeat",
+  "sources",
+];
+const canRegenerate = (run: RunRow, today: string) =>
+  run.editorial_date <= today &&
+  run.category === null &&
+  (run.editorial_date < today || run.reason !== "sources") &&
+  !run.payload &&
+  !run.receipt &&
+  !run.draft_original &&
+  !run.recovery_requested_at &&
+  !run.lease_token &&
+  run.next_at === null &&
+  (run.status === "failed" ||
+    run.status === "needs_review" ||
+    run.status === "skipped") &&
+  run.reason !== null &&
+  legacyRecoveryReasons.includes(run.reason);
 
 function runView(run: RunRow, today: string): EditorialRun {
   const sources: SelectedSource[] = run.sources_json
@@ -164,6 +234,14 @@ function runView(run: RunRow, today: string): EditorialRun {
     : null;
   return {
     kind: run.kind,
+    startedAt: iso(run.recovery_requested_at ?? run.started_at),
+    contentVersion: run.content_version || (article ? 1 : null),
+    findings: run.diagnostics ? JSON.parse(run.diagnostics) : [],
+    reviewState: article ? (article.review ? "needs_review" : "ready") : null,
+    canRegenerate: canRegenerate(run, today),
+    recoveredAt: run.recovery_requested_at
+      ? iso(run.recovery_requested_at)
+      : null,
     relevance: run.relevance ?? undefined,
     id: run.id,
     bodyCharacters:
@@ -179,7 +257,9 @@ function runView(run: RunRow, today: string): EditorialRun {
     date: run.editorial_date,
     updatedAt: iso(run.updated_at),
     status: run.status,
-    title: article?.title ?? null,
+    title:
+      article?.title ??
+      (run.draft_json ? JSON.parse(run.draft_json).title : null),
     theme: run.theme,
     sources: sources.map(({ reference }) => reference),
     studio: run.receipt ? JSON.parse(run.receipt) : null,
@@ -195,36 +275,66 @@ export async function editorialOverview(
   env: Env,
   at = Date.now(),
 ): Promise<EditorialOverview> {
-  const [setting, history, lastDraft, reserve] = await Promise.all([
-    first<{ enabled: number }>(
-      env.DB,
-      "SELECT enabled FROM editorial_autopilot_settings WHERE id=1",
-    ),
-    rows<RunRow>(
-      env.DB,
-      "SELECT * FROM editorial_autopilot_runs ORDER BY editorial_date DESC,updated_at DESC,id DESC LIMIT 30",
-    ),
-    first<RunRow>(
-      env.DB,
-      "SELECT * FROM editorial_autopilot_runs WHERE status='draft_created' ORDER BY editorial_date DESC,updated_at DESC,id DESC LIMIT 1",
-    ),
-    rows<{
-      id: string;
-      theme: string;
-      category: string;
-      relevance: string;
-      created_at: number;
-      expires_at: number;
-      sources_json: string;
-    }>(
-      env.DB,
-      "SELECT * FROM editorial_topic_reserve WHERE expires_at>? ORDER BY created_at,id",
-      at,
-    ),
-  ]);
+  const [setting, history, lastDraft, reserve, counts, lastRun, lastBlock] =
+    await Promise.all([
+      first<{ enabled: number }>(
+        env.DB,
+        "SELECT enabled FROM editorial_autopilot_settings WHERE id=1",
+      ),
+      rows<RunRow>(
+        env.DB,
+        "SELECT * FROM editorial_autopilot_runs ORDER BY editorial_date DESC,updated_at DESC,id DESC LIMIT 30",
+      ),
+      first<RunRow>(
+        env.DB,
+        "SELECT * FROM editorial_autopilot_runs WHERE status='draft_created' ORDER BY editorial_date DESC,updated_at DESC,id DESC LIMIT 1",
+      ),
+      rows<{
+        id: string;
+        theme: string;
+        category: string;
+        relevance: string;
+        created_at: number;
+        expires_at: number;
+        sources_json: string;
+      }>(
+        env.DB,
+        "SELECT * FROM editorial_topic_reserve WHERE expires_at>? ORDER BY created_at,id",
+        at,
+      ),
+      first<EditorialOverview["counts"]>(
+        env.DB,
+        `SELECT count(CASE WHEN draft_json IS NOT NULL OR payload IS NOT NULL
+                       OR body_characters IS NOT NULL THEN 1 END) AS generated,
+              count(receipt) AS delivered,
+              count(CASE WHEN receipt IS NOT NULL AND json_extract(payload,'$.review.state')='needs_review' THEN 1 END) AS review,
+              count(CASE WHEN status='failed' AND reason IN ('studio','authentication','contract','conflict','deleted') THEN 1 END) AS integrationFailures,
+              count(CASE WHEN diagnostics IS NOT NULL AND diagnostics<>'[]'
+                      OR reason IN ('verification','verification_format','length','length_long','repeat','generation_format','permission') THEN 1 END) AS validationFailures
+       FROM editorial_autopilot_runs`,
+      ),
+      first<RunRow>(
+        env.DB,
+        "SELECT * FROM editorial_autopilot_runs ORDER BY COALESCE(recovery_requested_at,started_at) DESC,id DESC LIMIT 1",
+      ),
+      first<RunRow>(
+        env.DB,
+        "SELECT * FROM editorial_autopilot_runs WHERE reason IS NOT NULL ORDER BY updated_at DESC,id DESC LIMIT 1",
+      ),
+    ]);
   const enabled = !!setting?.enabled,
     configured = available(env),
     today = editorialDay(at);
+  let pendingReview = counts!.review;
+  if (pendingReview && configured) {
+    try {
+      pendingReview = reviewQueueSchema.parse(
+        await remote(env, "studio", EDITORIAL_REVIEW_QUEUE),
+      ).pending;
+    } catch {
+      pendingReview = null;
+    }
+  }
   const topics = reserve.map((item) => ({
     id: item.id,
     theme: item.theme,
@@ -251,6 +361,18 @@ export async function editorialOverview(
         ? undefined
         : "Uma referência da reserva perdeu elegibilidade.",
     })),
+    counts: { ...counts!, review: pendingReview },
+    lastRunAt: lastRun
+      ? iso(lastRun.recovery_requested_at ?? lastRun.started_at)
+      : null,
+    lastBlock: lastBlock?.reason
+      ? ["editorial_review", "critical", "verification"].includes(
+          lastBlock.reason,
+        )
+        ? (runView(lastBlock, today).findings.map(editorialFindingLabel)[0] ??
+          reasons[lastBlock.reason])
+        : reasons[lastBlock.reason]
+      : null,
     available: configured,
     enabled,
     nextExecution:
@@ -283,7 +405,7 @@ async function enqueue(env: Env, at: number, automatic: boolean) {
     at,
     at,
     at,
-    automatic ? Date.parse(date + "T08:00:00-03:00") : 0,
+    automatic ? editorialStart(date) : 0,
     Number(automatic),
   );
   return (
@@ -402,6 +524,62 @@ export async function retryEditorialRun(
   return runView(result, editorialDay(at));
 }
 
+export async function regenerateEditorialRun(
+  env: Env,
+  runId: string,
+  at = Date.now(),
+) {
+  checkAvailable(env);
+  const run = await first<RunRow>(
+    env.DB,
+    "SELECT * FROM editorial_autopilot_runs WHERE id=?",
+    runId,
+  );
+  if (run && canRegenerate(run, editorialDay(at))) {
+    const result = await env.DB.batch<RunRow>([
+      stmt(
+        env.DB,
+        `INSERT INTO editorial_autopilot_recoveries
+        SELECT id,?,status,reason,attempts,updated_at,model,theme,relevance,sources_json,body_characters,
+          generation_usage,completion_usage,verification_usage,verification_findings,
+          budget_day,reserved_neurons,settlement_neurons
+        FROM editorial_autopilot_runs WHERE id=? AND status=? AND updated_at=? AND recovery_requested_at IS NULL
+        ON CONFLICT DO NOTHING`,
+        at,
+        runId,
+        run.status,
+        run.updated_at,
+      ),
+      stmt(
+        env.DB,
+        `UPDATE editorial_autopilot_runs
+        SET status='scheduled',reason=NULL,recovery_requested_at=?,updated_at=?,next_at=?,
+          attempts=0,body_characters=NULL,theme=NULL,sources_json=NULL,relevance=NULL,
+          generation_usage=NULL,completion_usage=NULL,verification_usage=NULL,verification_findings=NULL,
+          budget_day=NULL,reserved_neurons=NULL,settlement_neurons=NULL
+        WHERE id=? AND status=? AND updated_at=? AND recovery_requested_at IS NULL
+          AND EXISTS(SELECT 1 FROM editorial_autopilot_recoveries WHERE run_id=? AND requested_at=?)
+        RETURNING *`,
+        at,
+        at,
+        at,
+        runId,
+        run.status,
+        run.updated_at,
+        runId,
+        at,
+      ),
+    ]);
+    if (result[1].results[0])
+      return runView(result[1].results[0], editorialDay(at));
+  }
+  throw new ApiFault(
+    409,
+    "editorial_not_regenerable",
+    "Execução indisponível para regeneração.",
+  );
+}
+
 export async function processRequestedEditorial(env: Env, run: EditorialRun) {
   if (run.status !== "scheduled") return run;
   await runEditorialQueue(env, Date.now(), run.id);
@@ -413,29 +591,56 @@ export async function processRequestedEditorial(env: Env, run: EditorialRun) {
   return current ? runView(current, editorialDay()) : run;
 }
 
-async function savedEditorialMemory(env: Env) {
-  const past = await rows<{ sources_json: string; memory: string | null }>(
+async function savedEditorialMemory(env: Env, at: number, exclude?: string) {
+  const past = await rows<{
+    sources_json: string | null;
+    memory: string | null;
+    theme: string | null;
+    seen: number;
+    rejected: number;
+    delivered: number;
+  }>(
     env.DB,
     `
-    SELECT sources_json,CASE WHEN status<>'draft_created' THEN json_object('title',json_extract(payload,'$.title'),
-      'summary',json_extract(payload,'$.summary'),'argument',json_extract(payload,'$.argument')) END memory
-    FROM editorial_autopilot_runs WHERE payload IS NOT NULL ORDER BY editorial_date DESC LIMIT 30`,
+    SELECT sources_json, CASE WHEN status<>'draft_created' AND COALESCE(payload,draft_json) IS NOT NULL
+      THEN json_object('title',json_extract(COALESCE(payload,draft_json),'$.title'),
+        'summary',json_extract(COALESCE(payload,draft_json),'$.summary'),
+        'argument',json_extract(COALESCE(payload,draft_json),'$.argument')) END memory,
+      theme, COALESCE(recovery_requested_at,started_at) AS seen,
+      (status='needs_review' OR json_extract(payload,'$.review.state')='needs_review') AS rejected,
+      (payload IS NOT NULL) AS delivered
+    FROM editorial_autopilot_runs WHERE (sources_json IS NOT NULL OR payload IS NOT NULL) AND id<>?
+    UNION ALL SELECT previous_sources,NULL,previous_theme,requested_at,1,0
+      FROM editorial_autopilot_recoveries WHERE previous_sources IS NOT NULL
+    ORDER BY seen DESC LIMIT 60`,
+    exclude ?? "",
   );
-  const privateMemory: EditorialMemory[] = past.flatMap((row) =>
-    row.memory ? [JSON.parse(row.memory)] : [],
-  );
-  const sources: EditorialReference[] = past.flatMap((row) =>
-    (JSON.parse(row.sources_json) as SelectedSource[]).map(
-      ({ reference }) => reference,
-    ),
-  );
-  return { history: privateMemory, sources };
+  const history: EditorialMemory[] = [];
+  const sources: EditorialReference[] = [];
+  const rejected = new Set<string>();
+  const recentThemes = new Map<string, number>();
+  for (const row of past) {
+    const refs = row.sources_json
+      ? (JSON.parse(row.sources_json) as SelectedSource[]).map(
+          ({ reference }) => reference,
+        )
+      : [];
+    if (row.memory) history.push(JSON.parse(row.memory));
+    if (row.delivered) sources.push(...refs);
+    if (at - row.seen < 7 * 86400000) {
+      if (row.rejected && refs.length) rejected.add(editorialCombination(refs));
+      if (row.theme)
+        recentThemes.set(row.theme, (recentThemes.get(row.theme) ?? 0) + 1);
+    }
+  }
+  const sourceHistory: EditorialSourceHistory = { rejected, recentThemes };
+  return { history, sources, sourceHistory };
 }
 
-async function editorialMemory(env: Env) {
+async function editorialMemory(env: Env, at: number, exclude?: string) {
   const [external, local] = await Promise.all([
     remote(env, "studio", EDITORIAL_MEMORY),
-    savedEditorialMemory(env),
+    savedEditorialMemory(env, at, exclude),
   ]);
   return {
     ...local,
@@ -449,7 +654,7 @@ export async function editorialEligibility(
 ): Promise<EditorialEligibility> {
   const [inspected, memory, trendResult, collection] = await Promise.all([
     inspectEditorialCandidates(env.DB, at),
-    savedEditorialMemory(env),
+    savedEditorialMemory(env, at),
     googleTrendsStatus(at),
     rows<{ name: string; last_success: string | null; error: string | null }>(
       env.DB,
@@ -489,6 +694,7 @@ export async function editorialEligibility(
     at,
     trends.map((trend) => trend.title),
     true,
+    memory.sourceHistory,
   );
   return {
     trendsAvailable: trendResult.regions.some((region) => region.available),
@@ -541,18 +747,21 @@ export async function runEditorialQueue(
   if (!available(env)) return;
   const today = editorialDay(at),
     token = id();
-  // The two expired states are ambiguous: the provider may already have billed
-  // a call. Only research and delivery can be replayed automatically.
+  // An ambiguous initial inference is never replayed. A saved draft can
+  // continue even after midnight, using only work the reservation still covers.
   await stmt(
     env.DB,
-    `UPDATE editorial_autopilot_runs SET status=CASE WHEN status IN ('generating','validating')
-      THEN 'needs_review' WHEN payload IS NULL AND editorial_date<? THEN 'skipped' ELSE 'failed' END,
-    reason=CASE WHEN status IN ('generating','validating') THEN 'interrupted'
-      WHEN payload IS NULL AND editorial_date<? THEN 'expired'
-      WHEN payload IS NOT NULL THEN 'studio' ELSE 'technical' END,
-    next_at=NULL,lease_token=NULL,lease_until=0,updated_at=?
-    WHERE (lease_token IS NOT NULL AND lease_until<=? AND (status IN ('generating','validating') OR attempts>=?))
-      OR (payload IS NULL AND editorial_date<? AND next_at IS NOT NULL AND lease_until<=?)`,
+    `UPDATE editorial_autopilot_runs
+      SET status=CASE WHEN status IN ('generating','validating') THEN 'needs_review'
+        WHEN payload IS NULL AND editorial_date<? THEN 'skipped' ELSE 'failed' END,
+      reason=CASE WHEN status IN ('generating','validating') THEN 'interrupted'
+        WHEN payload IS NOT NULL THEN 'studio' WHEN editorial_date<? THEN 'expired' ELSE 'technical' END,
+      next_at=NULL,lease_token=NULL,lease_until=0,updated_at=?
+      WHERE (lease_token IS NOT NULL AND lease_until<=? AND
+        ((status IN ('generating','validating') AND draft_json IS NULL) OR
+          (attempts>=? AND (payload IS NOT NULL OR draft_json IS NULL))))
+        OR (payload IS NULL AND draft_json IS NULL AND editorial_date<?
+          AND recovery_requested_at IS NULL AND next_at IS NOT NULL AND lease_until<=?)`,
     today,
     today,
     at,
@@ -564,12 +773,15 @@ export async function runEditorialQueue(
   const run = await first<RunRow>(
     env.DB,
     `UPDATE editorial_autopilot_runs
-    SET status=CASE WHEN payload IS NULL THEN 'researching' ELSE 'sending' END,
+    SET status=CASE WHEN payload IS NOT NULL THEN 'sending'
+      WHEN draft_json IS NOT NULL THEN 'validating' ELSE 'researching' END,
       lease_token=?,lease_until=?,updated_at=?,attempts=attempts+1,reason=NULL,
       dispatch_hash=NULL,dispatch_expires_at=NULL
     WHERE id=(SELECT id FROM editorial_autopilot_runs r WHERE r.lease_until<=?
-      AND ((r.next_at<=? AND (r.attempts<? OR (r.status='scheduled' AND r.reason='sources')))
-        OR (r.status='failed' AND r.reason='sources' AND r.next_at IS NULL AND EXISTS (
+      AND ((r.next_at<=? AND (r.attempts<? OR (r.status='scheduled' AND
+            (r.payload IS NOT NULL OR r.draft_json IS NOT NULL OR r.reason IN ('sources','sources_exhausted')))
+             OR (r.status='validating' AND r.draft_json IS NOT NULL)))
+        OR (r.status='failed' AND r.reason IN ('sources','sources_exhausted') AND r.next_at IS NULL AND EXISTS (
           SELECT 1 FROM synopsis_evidence_cache e
           JOIN sources s ON s.id=e.source_id
           JOIN contents c ON c.source_id=e.source_id AND c.canonical_url=e.canonical_url
@@ -578,10 +790,12 @@ export async function runEditorialQueue(
             AND c.editorial_status='approved' AND c.purged_at IS NULL
             AND e.observed_at>strftime('%Y-%m-%dT%H:%M:%fZ',r.updated_at/1000.0,'unixepoch')
         )))
-      AND (r.editorial_date=? OR r.payload IS NOT NULL) AND (? IS NULL OR r.id=?)
-      AND r.status IN ('scheduled','researching','sending','failed')
+      AND (r.editorial_date=? OR r.recovery_requested_at IS NOT NULL OR r.payload IS NOT NULL OR r.draft_json IS NOT NULL)
+      AND (? IS NULL OR r.id=?)
+      AND r.status IN ('scheduled','researching','validating','sending','failed')
       AND NOT EXISTS(SELECT 1 FROM editorial_autopilot_runs active WHERE active.lease_until>?)
-      ORDER BY r.editorial_date DESC,r.release_at DESC,r.started_at,r.id LIMIT 1) RETURNING *`,
+      ORDER BY (r.payload IS NOT NULL) DESC,(r.draft_json IS NOT NULL) DESC,
+        r.editorial_date DESC,r.release_at DESC,r.started_at,r.id LIMIT 1) RETURNING *`,
     token,
     at + leaseMs,
     at,
@@ -619,194 +833,331 @@ export async function runEditorialQueue(
         : null,
     );
 
-  let payload: EditorialArticle | null = run.payload
-    ? JSON.parse(run.payload)
-    : null;
-  let selected: SelectedSource[] = run.sources_json
-    ? JSON.parse(run.sources_json)
-    : [];
+  let payload: EditorialArticle | null = null;
+  let sending = !!run.payload;
   let inference = false;
+  let savedDraft = !!run.draft_json;
   let verifiedHash = run.verified_payload_sha256;
+  const costs = [
+    run.generation_usage,
+    run.completion_usage,
+    run.verification_usage,
+  ];
+  const settlement = () =>
+    measuredSpend !== null && measuredSpend <= EDITORIAL_RESERVATION
+      ? measuredSpend
+      : null;
+  const diagnostics = (findings: EditorialFinding[]) =>
+    JSON.stringify([
+      ...new Map(findings.map((f) => [JSON.stringify(f), f])).values(),
+    ]);
   try {
-    if (!payload) {
-      const candidates = await editorialCandidates(env.DB, at);
-      if (candidates.length < 2) return await finish("failed", "sources", true);
-      const trends = await googleTrends(at);
-      let memory;
-      try {
-        memory = await editorialMemory(env);
-      } catch {
-        return await finish("failed", "memory", true);
-      }
-      let group = selectEditorialSources(
-        candidates,
-        memory.history,
-        memory.sources,
-        at,
-        trends.map((trend) => trend.title),
+    payload = run.payload
+      ? parseEditorialArticle(JSON.parse(run.payload))
+      : null;
+    let selected: SelectedSource[] = run.sources_json
+      ? JSON.parse(run.sources_json)
+      : [];
+    const loadSources = async () => {
+      if (selected.length < 2) return null;
+      const sources = await editorialCandidates(
+        env.DB,
+        Date.now(),
+        selected.map((s) => s.reference.contentId),
       );
-      // Revalidate stored topics against current permissions and publication memory.
-      // A newly available current topic always takes precedence over the reserve.
-      if (!group) {
-        const reserve = await rows<{ sources_json: string }>(
-          env.DB,
-          "SELECT sources_json FROM editorial_topic_reserve WHERE expires_at>? ORDER BY created_at,id",
-          at,
-        );
-        for (const topic of reserve) {
-          const ids = new Set(
-            (JSON.parse(topic.sources_json) as EditorialReference[]).map(
-              (s) => s.contentId,
-            ),
-          );
-          group = selectEditorialSources(
-            candidates.filter((s) => ids.has(s.reference.contentId)),
-            memory.history,
-            memory.sources,
-            at,
-            [],
-            true,
-          );
-          if (group) break;
-        }
-      }
-      group ??= selectEditorialSources(
-        candidates,
-        memory.history,
-        memory.sources,
-        at,
-        [],
-        true,
-      );
-      if (!group) return await finish("failed", "sources", true);
-      selected = await Promise.all(
-        group.sources.map(async (s) => ({
-          reference: s.reference,
-          fingerprint: await sourceFingerprint(s),
-        })),
-      );
-      await update(
-        "theme=?,sources_json=?,relevance=?",
-        group.theme,
-        JSON.stringify(selected),
-        topicRelevance(
-          group.sources.map((s) => s.reference),
-          trends.map((t) => t.title),
-          at,
+      const indexed = new Map(
+        await Promise.all(
+          sources.map(async (s) => [await sourceFingerprint(s), s] as const),
         ),
       );
-      const utcDay = iso(Date.now()).slice(0, 10);
-      if (!(await reserveEditorialBudget(env.DB, utcDay, run.kind)))
-        return await finish("failed", "budget");
-      const claimed = await update(
-        "status='generating',model=?,reserved_neurons=?,budget_day=?",
-        EDITORIAL_MODEL,
-        EDITORIAL_RESERVATION,
-        utcDay,
+      const ordered = selected.map(({ fingerprint }) =>
+        indexed.get(fingerprint),
       );
-      if (!claimed.meta.changes) return;
-      inference = true;
-      const generation = await generateEditorialArticle(
-        env,
-        group.theme,
-        group.sources,
-        utcDay,
-      );
-      measuredSpend = measuredEditorialCost(generation.usage);
-      let generated = generation.value;
-      let bodyCharacters = generated
-        ? editorialBodyCharacters(generated.markdown)
+      return ordered.every((s) => s !== undefined) ? ordered : null;
+    };
+    if (!payload) {
+      let generated = run.draft_json
+        ? generationSchema.parse(JSON.parse(run.draft_json))
         : null;
-      await update(
-        "status='validating',generation_usage=?,body_characters=?",
-        JSON.stringify(generation.usage),
-        bodyCharacters,
-      );
-      if (
-        generated &&
-        bodyCharacters !== null &&
-        bodyCharacters >= 1500 &&
-        bodyCharacters < EDITORIAL_MIN_CHARACTERS &&
-        measuredSpend !== null
-      ) {
-        if (iso(Date.now()).slice(0, 10) !== utcDay)
-          return await finish("needs_review", "budget");
-        const firstCost = measuredSpend;
-        measuredSpend = null;
-        const completion = await completeEditorialArticle(
-          env,
-          generated,
-          group.sources,
+      let category = run.category;
+      let utcDay = run.budget_day;
+      let evidence: SourceEvidence[] | null;
+      let memory: Awaited<ReturnType<typeof editorialMemory>> | undefined;
+      if (generated) {
+        evidence = await loadSources();
+        if (!evidence) return await finish("needs_review", "permission");
+      } else {
+        const candidates = await editorialCandidates(env.DB, at);
+        if (candidates.length < 2)
+          return await finish("failed", "sources", true);
+        const trends = await googleTrends(at);
+        try {
+          memory = await editorialMemory(env, at, run.id);
+        } catch {
+          return await finish("failed", "memory", true);
+        }
+        const selectionMemory = memory;
+        const select = (
+          pool: SourceEvidence[],
+          retroactive: boolean,
+          trendTitles: string[] = [],
+        ) =>
+          selectEditorialSources(
+            pool,
+            selectionMemory.history,
+            selectionMemory.sources,
+            at,
+            trendTitles,
+            retroactive,
+            selectionMemory.sourceHistory,
+          );
+        let group = select(
+          candidates,
+          false,
+          trends.map((trend) => trend.title),
+        );
+        if (!group) {
+          const reserve = await rows<{ sources_json: string }>(
+            env.DB,
+            "SELECT sources_json FROM editorial_topic_reserve WHERE expires_at>? ORDER BY created_at,id",
+            at,
+          );
+          for (const topic of reserve) {
+            const ids = new Set(
+              (JSON.parse(topic.sources_json) as EditorialReference[]).map(
+                (s) => s.contentId,
+              ),
+            );
+            group = select(
+              candidates.filter((s) => ids.has(s.reference.contentId)),
+              true,
+            );
+            if (group) break;
+          }
+        }
+        group ??= select(candidates, true);
+        if (!group) {
+          const exhausted =
+            (memory.sourceHistory.rejected.size || memory.sources.length) &&
+            selectEditorialSources(candidates, [], [], at, [], true);
+          return await finish(
+            "failed",
+            exhausted ? "sources_exhausted" : "sources",
+            true,
+          );
+        }
+        evidence = group.sources;
+        category = group.category;
+        selected = await Promise.all(
+          evidence.map(async (s) => ({
+            reference: s.reference,
+            fingerprint: await sourceFingerprint(s),
+          })),
+        );
+        await update(
+          "theme=?,category=?,sources_json=?,relevance=?",
+          group.theme,
+          category,
+          JSON.stringify(selected),
+          topicRelevance(
+            evidence.map((s) => s.reference),
+            trends.map((t) => t.title),
+            at,
+          ),
+        );
+        utcDay = iso(Date.now()).slice(0, 10);
+        if (!(await reserveEditorialBudget(env.DB, utcDay, run.kind)))
+          return await finish("failed", "budget");
+        const claimed = await update(
+          "status='generating',model=?,reserved_neurons=?,budget_day=?",
+          EDITORIAL_MODEL,
+          EDITORIAL_RESERVATION,
           utcDay,
         );
-        const completionCost = measuredEditorialCost(completion.usage);
-        measuredSpend =
-          completionCost === null ? null : firstCost + completionCost;
-        generated = completion.value;
-        bodyCharacters = editorialBodyCharacters(generated.markdown);
-        await update(
-          "completion_usage=?,body_characters=?",
-          JSON.stringify(completion.usage),
-          bodyCharacters,
+        if (!claimed.meta.changes) return;
+        inference = true;
+        const generation = await generateEditorialArticle(
+          env,
+          group.theme,
+          evidence,
+          utcDay,
+          async ({ original, raw, usage }) => {
+            const preserved = original ?? raw;
+            costs[0] = JSON.stringify(usage);
+            measuredSpend = measuredEditorialCost(usage);
+            const saved = await update(
+              "status='validating',draft_original=?,draft_json=?,content_version=?,generation_usage=?,body_characters=?",
+              preserved ? JSON.stringify(preserved) : null,
+              original ? JSON.stringify(original) : null,
+              original ? 1 : 0,
+              costs[0],
+              original ? editorialBodyCharacters(original.markdown) : null,
+            );
+            if (!saved.meta.changes) throw Error("editorial_lease_lost");
+            savedDraft = !!original;
+          },
         );
+        generated = generation.value;
+        if (!generated)
+          return await finish("needs_review", "generation_format");
+        if (generated.markdown !== generation.original?.markdown) {
+          const saved = await update(
+            "draft_json=?,content_version=content_version+1,body_characters=?",
+            JSON.stringify(generated),
+            editorialBodyCharacters(generated.markdown),
+          );
+          if (!saved.meta.changes) return;
+        }
       }
-      if (bodyCharacters === null)
-        return await finish("needs_review", "generation_format");
-      if (bodyCharacters < EDITORIAL_MIN_CHARACTERS)
-        return await finish("needs_review", "length");
-      if (bodyCharacters > EDITORIAL_MAX_CHARACTERS)
-        return await finish("needs_review", "length_long");
-      const article = validateGeneratedArticle(generated, group.sources);
-      if (!article) return await finish("needs_review", "verification");
-      if (repeatsArticle(article, memory.history))
+      if (!category) return await finish("needs_review", "contract");
+      if (!memory) {
+        try {
+          memory = await editorialMemory(env, at, run.id);
+        } catch {
+          return await finish("failed", "technical", true);
+        }
+      }
+      if (repeatsArticle(generated, memory.history))
         return await finish("needs_review", "repeat");
-      if (iso(Date.now()).slice(0, 10) !== utcDay)
-        return await finish("needs_review", "budget");
-      const preparationCost = measuredSpend;
-      measuredSpend = null;
-      const verification = await verifyEditorialArticle(
-        env,
-        article,
-        group.sources,
-        utcDay,
+      const checkGenerated = async () => {
+        const findings = inspectGeneratedArticle(generated!, evidence);
+        await update("diagnostics=?", diagnostics(findings));
+        return findings;
+      };
+      let findings = await checkGenerated();
+      if (findings.some(({ rule }) => criticalEditorialRules.has(rule)))
+        return await finish("needs_review", "critical");
+
+      const currentBudget = () =>
+        !!utcDay && iso(Date.now()).slice(0, 10) === utcDay;
+      const combineCosts = () => {
+        if (
+          !costs[0] ||
+          (run.completion_started && !costs[1]) ||
+          (run.verification_started && !costs[2])
+        )
+          return null;
+        const measured = costs
+          .filter((usage) => usage !== null)
+          .map((usage) => measuredEditorialCost(JSON.parse(usage!)));
+        return measured.every((cost) => cost !== null)
+          ? measured.reduce((total, cost) => total + cost, 0)
+          : null;
+      };
+      measuredSpend = combineCosts();
+      const length = editorialBodyCharacters(generated.markdown);
+      if (
+        !run.completion_started &&
+        !run.verification_started &&
+        !run.verification_json &&
+        length >= 1500 &&
+        length < EDITORIAL_MIN_CHARACTERS &&
+        measuredSpend !== null &&
+        utcDay &&
+        currentBudget()
+      ) {
+        const claimed = await update("completion_started=?", Date.now());
+        if (!claimed.meta.changes) return;
+        let completion;
+        try {
+          completion = await completeEditorialArticle(
+            env,
+            generated,
+            evidence,
+            utcDay,
+          );
+        } catch {
+          // The original result is already durable. Keep the reservation for
+          // a call with unknown usage and continue with the shorter version.
+        }
+        costs[1] = JSON.stringify(completion?.usage ?? null);
+        const adjusted = completion?.value ?? generated;
+        const saved = await update(
+          "completion_usage=?,draft_json=?,content_version=content_version+?,body_characters=?",
+          costs[1],
+          JSON.stringify(adjusted),
+          Number(adjusted.markdown !== generated.markdown),
+          editorialBodyCharacters(adjusted.markdown),
+        );
+        if (!saved.meta.changes) return;
+        generated = adjusted;
+        findings = await checkGenerated();
+        if (findings.some(({ rule }) => criticalEditorialRules.has(rule))) {
+          measuredSpend = combineCosts();
+          return await finish("needs_review", "critical");
+        }
+      }
+
+      let verification = run.verification_json
+        ? JSON.parse(run.verification_json)
+        : null;
+      let unavailable =
+        !run.verification_json &&
+        (!!run.verification_started || !currentBudget());
+      if (!run.verification_json && !unavailable && utcDay) {
+        const claimed = await update("verification_started=?", Date.now());
+        if (!claimed.meta.changes) return;
+        try {
+          verification = await verifyEditorialArticle(
+            env,
+            generated,
+            evidence,
+            utcDay,
+          );
+        } catch {
+          unavailable = true;
+        }
+        costs[2] = JSON.stringify(verification?.usage ?? null);
+        const saved = await update(
+          "verification_json=?,verification_usage=?,verification_findings=?",
+          JSON.stringify({ value: verification?.value ?? null, unavailable }),
+          costs[2],
+          JSON.stringify(editorialVerificationFindings(verification?.value)),
+        );
+        if (!saved.meta.changes) return;
+      }
+      measuredSpend = combineCosts();
+      findings.push(
+        ...(unavailable || verification?.unavailable
+          ? [{ rule: "verification_unavailable" as const }]
+          : inspectEditorialReport(verification?.value, generated, evidence)),
       );
-      const verificationCost = measuredEditorialCost(verification.usage);
-      if (preparationCost !== null && verificationCost !== null)
-        measuredSpend = preparationCost + verificationCost;
-      await update(
-        "verification_usage=?,verification_findings=?",
-        JSON.stringify(verification.usage),
-        JSON.stringify(editorialVerificationFindings(verification.value)),
-      );
-      if (!editorialReportHasFormat(verification.value))
-        return await finish("needs_review", "verification_format");
-      if (!validateEditorialReport(verification.value, article, group.sources))
-        return await finish("needs_review", "verification");
-      const approvedPayload = editorialPayload(
-        run.id,
-        run.editorial_date,
-        group.category,
-        article,
-        group.sources,
-      );
+      const findingsJson = diagnostics(findings);
+      await update("diagnostics=?", findingsJson);
+      if (findings.some(({ rule }) => criticalEditorialRules.has(rule)))
+        return await finish("needs_review", "critical");
+
+      let approvedPayload: EditorialArticle;
+      try {
+        approvedPayload = editorialPayload(
+          run.id,
+          run.editorial_date,
+          category,
+          generated,
+          evidence,
+          JSON.parse(findingsJson),
+        );
+      } catch {
+        return await finish("needs_review", "contract");
+      }
       const serialized = JSON.stringify(approvedPayload);
       verifiedHash = await payloadDigest(serialized);
       const saved = await update(
         "status='sending',payload=?,verified_payload_sha256=?,settlement_neurons=?",
         serialized,
         verifiedHash,
-        measuredSpend !== null && measuredSpend <= EDITORIAL_RESERVATION
-          ? measuredSpend
-          : null,
+        settlement(),
       );
       if (!saved.meta.changes) return;
       payload = approvedPayload;
+      sending = true;
     }
+
     if (
       verifiedHash &&
       verifiedHash !== (await payloadDigest(JSON.stringify(payload)))
     )
-      return await finish("needs_review", "verification");
+      return await finish("needs_review", "contract");
     if (run.release_at > Date.now()) {
       await update(
         "status='sending',next_at=?,lease_token=NULL,lease_until=0",
@@ -814,24 +1165,49 @@ export async function runEditorialQueue(
       );
       return;
     }
-    const sources = await editorialCandidates(
-      env.DB,
-      Date.now(),
-      selected.map((s) => s.reference.contentId),
-    );
-    const fingerprints = await Promise.all(sources.map(sourceFingerprint));
+    const sources = await loadSources();
+    let response: unknown;
     if (
-      selected.length !== payload.references.length ||
-      !selected.every((s) => fingerprints.includes(s.fingerprint))
-    )
-      return await finish("needs_review", "permission");
-    const receipt: EditorialReceipt = receiptSchema.parse(
-      await remote(env, "studio", EDITORIAL_ARTICLES, payload),
-    );
+      !sources ||
+      sources.length !== payload.references.length ||
+      sources.some(
+        (s, index) =>
+          JSON.stringify(s.reference) !==
+          JSON.stringify(payload!.references[index]),
+      )
+    ) {
+      if (!run.delivery_started && run.attempts < 2)
+        return await finish("needs_review", "permission");
+      // Reconcile a response lost after Studio committed without resending
+      // content whose provenance or current permission has since changed.
+      try {
+        response = await remote(
+          env,
+          "studio",
+          EDITORIAL_ARTICLES + "/" + run.id,
+        );
+      } catch (error) {
+        if (
+          error instanceof RemoteIntegrationFault &&
+          error.remoteStatus === 404
+        )
+          return await finish("needs_review", "permission");
+        throw error;
+      }
+    } else {
+      const claimed = await update(
+        "delivery_started=COALESCE(delivery_started,?)",
+        Date.now(),
+      );
+      if (!claimed.meta.changes) return;
+      response = await remote(env, "studio", EDITORIAL_ARTICLES, payload);
+    }
+    const receipt: EditorialReceipt = receiptSchema.parse(response);
     if (receipt.adminUrl !== `${env.STUDIO_ORIGIN}/editor/${receipt.id}`)
       throw Error("invalid_studio_receipt");
     await update(
-      "status='draft_created',receipt=?,next_at=NULL,lease_token=NULL,lease_until=0",
+      "status='draft_created',reason=?,receipt=?,next_at=NULL,lease_token=NULL,lease_until=0",
+      payload.review ? "editorial_review" : null,
       JSON.stringify(receipt),
     );
     await stmt(
@@ -842,19 +1218,31 @@ export async function runEditorialQueue(
       JSON.stringify(selected.map((s) => s.reference.contentId)),
     ).run();
   } catch (error) {
-    if (payload) {
+    if (sending) {
+      if (!payload) return await finish("needs_review", "contract");
       const status =
         error instanceof RemoteIntegrationFault ? error.remoteStatus : null;
       if (status === 401 || status === 403)
-        return finish("failed", "authentication");
-      if (status === 409) return finish("failed", "conflict");
-      if (status === 410) return finish("failed", "deleted");
-      if (status === 400 || status === 422) return finish("failed", "contract");
-      return finish("failed", "studio", true);
+        return await finish("failed", "authentication");
+      if (status === 409) return await finish("failed", "conflict");
+      if (status === 410) return await finish("failed", "deleted");
+      if (status === 400 || status === 422)
+        return await finish("failed", "contract");
+      return await finish("failed", "studio", true);
     }
-    return inference
-      ? finish("needs_review", "generation")
-      : finish("failed", "technical", true);
+    if (savedDraft) return await finish("failed", "technical", true);
+    if (inference) {
+      // The D1 write may have committed just before the connection failed.
+      // The next claim can continue only when it finds that durable revision.
+      await update(
+        `status=CASE WHEN draft_json IS NULL THEN 'needs_review' ELSE 'validating' END,
+        reason=CASE WHEN draft_json IS NULL THEN 'generation' ELSE 'technical' END,
+        next_at=CASE WHEN draft_json IS NULL THEN NULL ELSE ? END,lease_token=NULL,lease_until=0`,
+        Date.now(),
+      );
+      return;
+    }
+    return await finish("failed", "technical", true);
   }
 }
 
@@ -866,7 +1254,7 @@ export async function scheduledEditorial(
   if (!available(env)) return;
   const date = editorialDay(scheduledTime);
   if (date !== editorialDay(at)) return;
-  if (scheduledTime >= Date.parse(date + "T07:00:00-03:00"))
+  if (Math.floor(scheduledTime / 60000) === editorialStart(date) / 60000)
     await enqueue(env, scheduledTime, true);
   await runEditorialQueue(env, at);
 }
@@ -889,7 +1277,7 @@ export async function refreshEditorialReserve(env: Env, at = Date.now()) {
   if (!available(env)) return;
   const [candidates, memory, trends] = await Promise.all([
     editorialCandidates(env.DB, at),
-    editorialMemory(env),
+    editorialMemory(env, at),
     googleTrends(at),
   ]);
   const used = [...memory.sources];
@@ -902,8 +1290,18 @@ export async function refreshEditorialReserve(env: Env, at = Date.now()) {
         used,
         at,
         trends.map((t) => t.title),
+        false,
+        memory.sourceHistory,
       ) ??
-      selectEditorialSources(candidates, memory.history, used, at, [], true);
+      selectEditorialSources(
+        candidates,
+        memory.history,
+        used,
+        at,
+        [],
+        true,
+        memory.sourceHistory,
+      );
     if (!group) break;
     const sources = group.sources.map((s) => s.reference);
     used.push(...sources);
