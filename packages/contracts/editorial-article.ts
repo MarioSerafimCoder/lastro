@@ -62,6 +62,28 @@ export type EditorialReview = {
   state: "needs_review";
   findings: EditorialFinding[];
 };
+export const EDITORIAL_CONTEXT_REVISION = "fase04-2026-12-08";
+export const EDITORIAL_CONTEXT_PROMPT = "editorial-fase04-1";
+export const editorialModes = [
+  "autoral",
+  "estrategica",
+  "contemporanea",
+] as const;
+export const editorialClusters = ["C1", "C2", "C3", "C4"] as const;
+export type EditorialDecision = {
+  knowledgeVersion: string;
+  mode: (typeof editorialModes)[number];
+  cluster: (typeof editorialClusters)[number];
+  briefId: string;
+  theme: string;
+  rationale: string;
+  keyword?: string;
+  link?: string;
+  seoTitle: string;
+  seoDescription: string;
+  imageBrief: string;
+};
+
 export type EditorialArticle = EditorialMemory & {
   version: typeof EDITORIAL_VERSION;
   origin: "lastro-autopilot";
@@ -72,6 +94,7 @@ export type EditorialArticle = EditorialMemory & {
   markdown: string;
   references: EditorialReference[];
   review?: EditorialReview;
+  editorial?: EditorialDecision;
   generation: {
     model: string;
     verificationModel: string;
@@ -166,6 +189,7 @@ export const evidenceLabel = (kind: EditorialReference["kind"]) =>
 const escapeLabel = (label: string) =>
   label.replace(/[\\\x60*_[\]()#!|]/g, "\\$&");
 export function editorialReferences(references: EditorialReference[]) {
+  if (!references.length) return "";
   return (
     "\n\n## Referências consultadas\n\n" +
     references
@@ -297,6 +321,38 @@ export function editorialBodyValid(
 ) {
   return editorialBodyFindings(body, sourceCount, legacy).length === 0;
 }
+export function validEditorialDecision(value: EditorialDecision) {
+  return (
+    record(value, [
+      "knowledgeVersion",
+      "mode",
+      "cluster",
+      "briefId",
+      "theme",
+      "rationale",
+      "seoTitle",
+      "seoDescription",
+      "imageBrief",
+      ...(value?.keyword === undefined ? [] : ["keyword"]),
+      ...(value?.link === undefined ? [] : ["link"]),
+    ]) &&
+    plain(value.knowledgeVersion, 60) &&
+    editorialModes.includes(value.mode) &&
+    editorialClusters.includes(value.cluster) &&
+    plain(value.briefId, 30) &&
+    plain(value.theme, 140) &&
+    plain(value.rationale, 260) &&
+    (value.keyword === undefined || plain(value.keyword, 90)) &&
+    (value.link === undefined ||
+      (typeof value.link === "string" &&
+        value.link.length <= 180 &&
+        /^\/(?:servicos|projetos|blog)\/[a-z0-9-]+$/.test(value.link))) &&
+    plain(value.seoTitle, 85) &&
+    plain(value.seoDescription, 170) &&
+    plain(value.imageBrief, 240)
+  );
+}
+
 export function parseEditorialArticle(value: unknown): EditorialArticle {
   const article = value as EditorialArticle;
   if (
@@ -314,6 +370,7 @@ export function parseEditorialArticle(value: unknown): EditorialArticle {
       "references",
       "generation",
       ...(article?.review === undefined ? [] : ["review"]),
+      ...(article?.editorial === undefined ? [] : ["editorial"]),
     ]) ||
     article.version !== EDITORIAL_VERSION ||
     article.origin !== "lastro-autopilot" ||
@@ -332,7 +389,12 @@ export function parseEditorialArticle(value: unknown): EditorialArticle {
     article.slug.length > 150 ||
     !editorialCategories.includes(article.category) ||
     !Array.isArray(article.references) ||
-    article.references.length < 2 ||
+    (article.editorial !== undefined &&
+      !validEditorialDecision(article.editorial)) ||
+    (article.editorial
+      ? article.editorial.mode === "contemporanea" &&
+        article.references.length === 0
+      : article.references.length < 2) ||
     article.references.length > 3 ||
     !article.references.every(editorialReference) ||
     new Set(article.references.map((r) => r.contentId)).size !==
@@ -352,6 +414,8 @@ export function parseEditorialArticle(value: unknown): EditorialArticle {
     !plain(article.generation.model, 150) ||
     !plain(article.generation.verificationModel, 150) ||
     !plain(article.generation.promptVersion, 60) ||
+    (article.generation.promptVersion === EDITORIAL_CONTEXT_PROMPT) !==
+      (article.editorial !== undefined) ||
     !Number.isSafeInteger(article.generation.reservedNeurons) ||
     article.generation.reservedNeurons < 1 ||
     article.generation.reservedNeurons > 1000 ||
@@ -361,7 +425,7 @@ export function parseEditorialArticle(value: unknown): EditorialArticle {
     throw Error("invalid_editorial_article");
   const references = editorialReferences(article.references);
   const findings = editorialBodyFindings(
-    article.markdown.slice(0, -references.length),
+    article.markdown.slice(0, article.markdown.length - references.length),
     article.references.length,
     ["lastro-editorial-1.0", "lastro-editorial-1.1"].includes(
       article.generation.promptVersion,

@@ -53,6 +53,8 @@ import {
   inspectEditorialReport,
   editorialVerificationFindings,
   generateEditorialArticle,
+  editorialContextSchema,
+  type EditorialBrief,
   reserveEditorialBudget,
   verifyEditorialArticle,
 } from "./editorial-generation";
@@ -139,6 +141,7 @@ const memorySchema = z.strictObject({
       }),
     )
     .max(30),
+  context: editorialContextSchema.optional(),
 });
 const receiptSchema = z.strictObject({
   version: z.literal(EDITORIAL_VERSION),
@@ -149,6 +152,19 @@ const receiptSchema = z.strictObject({
 const reviewQueueSchema = z.strictObject({
   version: z.literal(EDITORIAL_VERSION),
   pending: z.number().int().nonnegative(),
+});
+const editorialSignalsSchema = z.object({
+  queryOpportunities: z
+    .array(z.object({ key: z.string(), impressions: z.number() }))
+    .max(10),
+  opportunities: z
+    .array(
+      z.object({
+        key: z.string(),
+        ga4: z.object({ sessions: z.number() }).nullable(),
+      }),
+    )
+    .max(10),
 });
 const available = (env: Env) =>
   env.EDITORIAL_AUTOPILOT_FREE_CONFIRMED === "true" &&
@@ -637,15 +653,70 @@ async function savedEditorialMemory(env: Env, at: number, exclude?: string) {
   return { history, sources, sourceHistory };
 }
 
-async function editorialMemory(env: Env, at: number, exclude?: string) {
+async function editorialMemory(
+  env: Env,
+  at: number,
+  exclude?: string,
+  contextual = false,
+) {
   const [external, local] = await Promise.all([
-    remote(env, "studio", EDITORIAL_MEMORY),
+    remote(env, "studio", EDITORIAL_MEMORY + (contextual ? "?context=4" : "")),
     savedEditorialMemory(env, at, exclude),
   ]);
+  const { items, context } = memorySchema.parse(external);
   return {
     ...local,
-    history: [...memorySchema.parse(external).items, ...local.history],
+    history: [...items, ...local.history],
+    context: context && {
+      ...context,
+      recentAngles: [
+        ...local.history.slice(0, 2).map(({ title, argument }) => ({
+          title: title.slice(0, 100),
+          angle: argument.slice(0, 160),
+        })),
+        ...context.recentAngles,
+      ].slice(0, 5),
+    },
   };
+}
+
+async function editorialSignal(
+  env: Env,
+  context: NonNullable<Awaited<ReturnType<typeof editorialMemory>>["context"]>,
+  at: number,
+) {
+  try {
+    const cache = await first<{ body_json: string }>(
+      env.DB,
+      "SELECT body_json FROM analytics_cache WHERE id='gsc-28' AND error IS NULL AND fetched_at BETWEEN ? AND ?",
+      at - 7 * 86400000,
+      at,
+    );
+    if (!cache) return undefined;
+    const parsed = editorialSignalsSchema.safeParse(
+      JSON.parse(cache.body_json),
+    );
+    if (!parsed.success) return undefined;
+    const brief = context.briefs.find(({ keyword, links }) => {
+      if (!keyword) return false;
+      const key = terms(keyword);
+      return (
+        parsed.data.queryOpportunities.some(
+          ({ key: query, impressions }) =>
+            impressions >= 50 &&
+            [...terms(query)].filter((word) => key.has(word)).length >= 2,
+        ) ||
+        parsed.data.opportunities.some(
+          ({ key: url, ga4 }) =>
+            (ga4?.sessions ?? 0) >= 30 &&
+            links.some((link) => url === "https://marioserafim.com.br" + link),
+        )
+      );
+    });
+    return brief?.id;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function editorialEligibility(
@@ -858,8 +929,9 @@ export async function runEditorialQueue(
     let selected: SelectedSource[] = run.sources_json
       ? JSON.parse(run.sources_json)
       : [];
-    const loadSources = async () => {
-      if (selected.length < 2) return null;
+    const loadSources = async (contextual: boolean) => {
+      if (!contextual && selected.length < 2) return null;
+      if (!selected.length) return [];
       const sources = await editorialCandidates(
         env.DB,
         Date.now(),
@@ -884,15 +956,13 @@ export async function runEditorialQueue(
       let evidence: SourceEvidence[] | null;
       let memory: Awaited<ReturnType<typeof editorialMemory>> | undefined;
       if (generated) {
-        evidence = await loadSources();
+        evidence = await loadSources(!!generated.editorial);
         if (!evidence) return await finish("needs_review", "permission");
       } else {
         const candidates = await editorialCandidates(env.DB, at);
-        if (candidates.length < 2)
-          return await finish("failed", "sources", true);
-        const trends = await googleTrends(at);
+        const trends = candidates.length >= 2 ? await googleTrends(at) : [];
         try {
-          memory = await editorialMemory(env, at, run.id);
+          memory = await editorialMemory(env, at, run.id, true);
         } catch {
           return await finish("failed", "memory", true);
         }
@@ -911,12 +981,15 @@ export async function runEditorialQueue(
             retroactive,
             selectionMemory.sourceHistory,
           );
-        let group = select(
-          candidates,
-          false,
-          trends.map((trend) => trend.title),
-        );
-        if (!group) {
+        let group =
+          candidates.length >= 2
+            ? select(
+                candidates,
+                false,
+                trends.map((trend) => trend.title),
+              )
+            : null;
+        if (!group && candidates.length >= 2) {
           const reserve = await rows<{ sources_json: string }>(
             env.DB,
             "SELECT sources_json FROM editorial_topic_reserve WHERE expires_at>? ORDER BY created_at,id",
@@ -935,8 +1008,9 @@ export async function runEditorialQueue(
             if (group) break;
           }
         }
-        group ??= select(candidates, true);
-        if (!group) {
+        if (candidates.length >= 2) group ??= select(candidates, true);
+        const context = memory.context;
+        if (!group && !context) {
           const exhausted =
             (memory.sourceHistory.rejected.size || memory.sources.length) &&
             selectEditorialSources(candidates, [], [], at, [], true);
@@ -946,8 +1020,43 @@ export async function runEditorialQueue(
             true,
           );
         }
-        evidence = group.sources;
-        category = group.category;
+        evidence = group?.sources ?? [];
+        category = group?.category ?? null;
+        const freshSources = evidence.flatMap(({ reference }, index) => {
+          const age = at - Date.parse(reference.publishedAt);
+          return age >= 0 && age <= 7 * 86400000 ? [index + 1] : [];
+        });
+        const theme = group?.theme ?? "Pauta editorial sem gancho noticioso";
+        const contemporary: EditorialBrief[] =
+          group && freshSources.length
+            ? [
+                {
+                  id: "RADAR",
+                  mode: "contemporanea",
+                  cluster: (
+                    {
+                      "identidade-visual": "C1",
+                      branding: "C1",
+                      "direcao-de-arte": "C3",
+                      processo: "C3",
+                      tecnologia: "C4",
+                      referencias: "C4",
+                    } as const
+                  )[group.category],
+                  category: group.category,
+                  theme: theme.slice(0, 140),
+                  angle:
+                    "Interprete o acontecimento com uma decisão concreta do ofício e delimite o que os trechos demonstram.",
+                  links: [],
+                },
+              ]
+            : [];
+        const generationContext = context && {
+          ...context,
+          briefs: [...context.briefs, ...contemporary],
+          freshSources,
+          corroboratedBrief: await editorialSignal(env, context, at),
+        };
         selected = await Promise.all(
           evidence.map(async (s) => ({
             reference: s.reference,
@@ -956,14 +1065,16 @@ export async function runEditorialQueue(
         );
         await update(
           "theme=?,category=?,sources_json=?,relevance=?",
-          group.theme,
+          theme,
           category,
           JSON.stringify(selected),
-          topicRelevance(
-            evidence.map((s) => s.reference),
-            trends.map((t) => t.title),
-            at,
-          ),
+          group
+            ? topicRelevance(
+                evidence.map((s) => s.reference),
+                trends.map((t) => t.title),
+                at,
+              )
+            : "Reflexão",
         );
         utcDay = iso(Date.now()).slice(0, 10);
         if (!(await reserveEditorialBudget(env.DB, utcDay, run.kind)))
@@ -978,28 +1089,47 @@ export async function runEditorialQueue(
         inference = true;
         const generation = await generateEditorialArticle(
           env,
-          group.theme,
+          theme,
           evidence,
           utcDay,
-          async ({ original, raw, usage }) => {
+          async ({ original, raw, usage, usedSources }) => {
             const preserved = original ?? raw;
             costs[0] = JSON.stringify(usage);
             measuredSpend = measuredEditorialCost(usage);
+            const decision = original?.editorial;
+            if (decision) {
+              selected = usedSources.map((index) => selected[index]);
+              category = generationContext!.briefs.find(
+                ({ id }) => id === decision.briefId,
+              )!.category;
+            }
             const saved = await update(
-              "status='validating',draft_original=?,draft_json=?,content_version=?,generation_usage=?,body_characters=?",
+              "status='validating',draft_original=?,draft_json=?,content_version=?,generation_usage=?,body_characters=?,category=?,theme=?,sources_json=?,relevance=?",
               preserved ? JSON.stringify(preserved) : null,
               original ? JSON.stringify(original) : null,
               original ? 1 : 0,
               costs[0],
               original ? editorialBodyCharacters(original.markdown) : null,
+              category,
+              decision?.theme ?? theme,
+              JSON.stringify(selected),
+              group && (!decision || decision.mode === "contemporanea")
+                ? topicRelevance(
+                    selected.map(({ reference }) => reference),
+                    trends.map(({ title }) => title),
+                    at,
+                  )
+                : "Reflexão",
             );
             if (!saved.meta.changes) throw Error("editorial_lease_lost");
             savedDraft = !!original;
           },
+          generationContext,
         );
         generated = generation.value;
         if (!generated)
           return await finish("needs_review", "generation_format");
+        evidence = generation.usedSources.map((index) => evidence![index]);
         if (generated.markdown !== generation.original?.markdown) {
           const saved = await update(
             "draft_json=?,content_version=content_version+1,body_characters=?",
@@ -1012,7 +1142,12 @@ export async function runEditorialQueue(
       if (!category) return await finish("needs_review", "contract");
       if (!memory) {
         try {
-          memory = await editorialMemory(env, at, run.id);
+          memory = await editorialMemory(
+            env,
+            at,
+            run.id,
+            !!generated.editorial,
+          );
         } catch {
           return await finish("failed", "technical", true);
         }
@@ -1165,7 +1300,7 @@ export async function runEditorialQueue(
       );
       return;
     }
-    const sources = await loadSources();
+    const sources = await loadSources(!!payload.editorial);
     let response: unknown;
     if (
       !sources ||

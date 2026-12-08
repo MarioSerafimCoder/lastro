@@ -8,6 +8,12 @@ import {
   EDITORIAL_MAX_CHARACTERS,
   EDITORIAL_MIN_CHARACTERS,
   EDITORIAL_PROMPT_VERSION,
+  EDITORIAL_CONTEXT_PROMPT,
+  editorialCategories,
+  editorialClusters,
+  editorialModes,
+  validEditorialDecision,
+  type EditorialDecision,
   editorialReferences,
   EDITORIAL_VERSION,
   parseEditorialArticle,
@@ -69,14 +75,63 @@ export const generationSchema = z.strictObject({
   summary: z.string().trim().min(1).max(300),
   argument: z.string().trim().min(1).max(600),
   markdown: z.string().trim().min(1).max(10000),
+  editorial: z
+    .custom<EditorialDecision>((value) =>
+      validEditorialDecision(value as EditorialDecision),
+    )
+    .optional(),
 });
 type GeneratedArticle = z.infer<typeof generationSchema>;
+const briefSchema = z.strictObject({
+  id: z.string().min(1).max(30),
+  mode: z.enum(editorialModes),
+  cluster: z.enum(editorialClusters),
+  category: z.enum(editorialCategories),
+  theme: z.string().min(1).max(140),
+  angle: z.string().min(1).max(240),
+  keyword: z.string().min(1).max(90).optional(),
+  links: z
+    .array(z.string().regex(/^\/(?:servicos|projetos|blog)\/[a-z0-9-]+$/))
+    .max(2),
+});
+export const editorialContextSchema = z.strictObject({
+  knowledgeVersion: z.string().min(1).max(60),
+  position: z.string().max(150),
+  scope: z.string().max(440),
+  voice: z.string().max(350),
+  preferred: z.enum(["autoral", "estrategica"]),
+  briefs: z.array(briefSchema).min(1).max(4),
+  recentAngles: z
+    .array(
+      z.strictObject({
+        title: z.string().max(100),
+        angle: z.string().max(160),
+      }),
+    )
+    .max(5),
+});
+export type EditorialContext = z.infer<typeof editorialContextSchema>;
+export type EditorialBrief = z.infer<typeof briefSchema>;
+type GenerationContext = EditorialContext & {
+  freshSources: number[];
+  corroboratedBrief?: string;
+};
 const generationOutputSchema = generationSchema
-  .omit({ markdown: true })
+  .omit({ markdown: true, editorial: true })
   .extend({
     paragraphs: z.array(z.string().trim().min(1).max(1100)).min(5).max(12),
     expansions: z.array(z.string().trim().min(1).max(320)).max(3).optional(),
   });
+const contextualOutputSchema = generationOutputSchema.extend({
+  choice: z.strictObject({
+    briefId: z.string().max(30),
+    rationale: z.string().trim().min(1).max(260),
+    seoTitle: z.string().trim().min(1).max(85),
+    seoDescription: z.string().trim().min(1).max(170),
+    imageBrief: z.string().trim().min(1).max(240),
+    link: z.string().max(180).optional(),
+  }),
+});
 const verificationSchema = z.strictObject({
   portuguese: z.boolean(),
   coherent: z.boolean(),
@@ -250,6 +305,9 @@ export function articleBlocks(article: z.infer<typeof generationSchema>) {
       .split(/\n\s*\n/)
       .map((s) => s.trim())
       .filter(Boolean),
+    ...(article.editorial
+      ? [article.editorial.seoTitle, article.editorial.seoDescription]
+      : []),
   ];
 }
 export function inspectGeneratedArticle(
@@ -458,44 +516,106 @@ export async function generateEditorialArticle(
     original: GeneratedArticle | null;
     raw: { output: string } | null;
     usage: InferenceUsage | null;
+    usedSources: number[];
   }) => Promise<void>,
+  context?: GenerationContext,
 ) {
   const result = await infer(
     env,
     "generation",
-    `Redija um artigo autoral em português brasileiro para um blog de design, arte e tecnologia. Encontre uma decisão concreta do ofício que seja sustentada pelas fontes. Formule uma tese discutível sobre essa decisão, examine o que se ganha e perde em cada alternativa e desenvolva um contraponto. Evite resumir uma notícia de cada vez.
+    context
+      ? `Escolha e redija um artigo autoral em português brasileiro. Compare as pautas propostas. Considere relevância atual, contexto profissional, novidade perante recentAngles e força de uma tese discutível. Use preferred para desempatar. Se houver corroboratedBrief, trate-o como sinal secundário de interesse no próprio site, só no desempate editorial. Uma notícia excepcional com evidência pode ganhar. A estratégia orienta ideias, sem forçar palavra-chave ou CTA. Rejeite um argumento recente mesmo com novo título. Explore uma decisão, sua consequência e uma objeção real. Use a diretriz de voz e varie o ritmo.
+Só use fatos verificáveis diretamente sustentados pelo excerpt: atribua e marque [S1], [S2] ou [S3] pelo id fornecido, apenas para fatos que contribuem para a tese. Fato, número, caso, evento, experiência profissional ou resultado sem suporte não entra. Para notícia, cite ao menos um id de freshSources, com data e contexto inequívocos. Se o trecho não sustenta a notícia, escolha outra pauta. Reflexões e análises podem prescindir de fontes quando se limitam a hipótese identificável, raciocínio e opinião. A estratégia, os títulos e a memória não são evidência nem relatos pessoais. Sem reproduzir frases.
+Retorne JSON com title, summary, argument, paragraphs, expansions e choice. Use 5 a 7 parágrafos, texto simples, corpo visível de 1.900 a 2.000 caracteres, sem contar marcadores e metadados. Em expansions, até três acréscimos independentes de 90, 155 e 230 caracteres, só interpretação, sem marcadores. Sem links no corpo, H1, aspas duplas, HTML, imagem ou seção de referências. Em choice, entregue briefId da pauta, rationale da escolha, seoTitle, seoDescription e imageBrief. A imagem é um doodle conceitual simples da tese, fundo gelo #F5F6F5, preto #111111, vermelho #D60016, sem texto. Inclua link apenas se houver boa passagem para um destino indicado pela própria pauta, usando o caminho exatamente como fornecido.`
+      : `Redija um artigo autoral em português brasileiro para um blog de design, arte e tecnologia. Encontre uma decisão concreta do ofício que seja sustentada pelas fontes. Formule uma tese discutível sobre essa decisão, examine o que se ganha e perde em cada alternativa e desenvolva um contraponto. Evite resumir uma notícia de cada vez.
 Escreva como quem conhece o trabalho criativo. Use vocabulário simples e preciso, exemplos que o leitor consiga imaginar, ritmo variado e ironia pontual quando couber. Prefira um título curto. Corte jargão, grandiloquência, perguntas em série, vivências inventadas e fórmulas como “Em um mundo cada vez mais”, “Não se trata apenas de” e “Em resumo”.
 Os únicos fatos permitidos são descrições precisas sustentadas literalmente pelos trechos. Atribua-os à fonte na própria frase e acrescente o marcador [S1] a [S${sources.length}] correspondente. Use marcadores separados quando houver mais de uma fonte. Use todas as fontes fornecidas. Fora dessas descrições, use raciocínio, opiniões e exemplos claramente hipotéticos. Evite afirmações sobre efeitos, intenções, tendências e públicos que o material não demonstra. O título, o resumo e a tese devem apresentar a leitura editorial sem inventar fatos.
 Use um parágrafo de evidência por fonte. Nele, descreva um único ato concreto que o trecho relata expressamente, em uma frase curta e atribuída. Em seguida, marque a passagem para sua interpretação com uma hipótese ou uma decisão de projeto imaginada. Evite analogias que atribuam à fonte uma tese que ela não defende. Nos outros parágrafos, assim como no resumo e na tese, concentre-se na decisão do leitor, sem alegações históricas, institucionais ou sobre mecanismos de IA. Preserve as limitações de estudos. Evite datas, percentuais e enumerações.
 Retorne JSON com title, summary, argument, paragraphs e expansions. Use cinco parágrafos no corpo. Planeje cerca de 390 caracteres por parágrafo. Use ${sources.length} parágrafos de evidência e dedique os demais à abertura, à interpretação ou ao fechamento. O corpo visível deve ter entre 1.900 e 2.000 caracteres, incluindo espaços e pontuação. Mire 1.950. Conte cada separação entre parágrafos como um espaço. Exclua título, resumo, argumento e marcadores de fonte da contagem. Em expansions, inclua três acréscimos opcionais de aproximadamente 90, 155 e 230 caracteres. Cada acréscimo deve ser uma frase completa ou um parágrafo curto que encaixe antes da conclusão de forma independente. Use somente interpretação ou um exemplo hipotético, explore um ângulo novo e evite marcadores de fonte e fatos adicionais. Esses acréscimos ficam fora de paragraphs. Escreva em texto simples e revise o comprimento antes de responder. Evite H1, frontmatter, HTML, aspas duplas, links, imagens, código e referências finais.`,
-    { theme, sources: material(sources) },
+    context
+      ? { ...context, sources: material(sources) }
+      : { theme, sources: material(sources) },
     utcDay,
   );
-  const generated = generationOutputSchema.safeParse(result.value).data;
+  const contextual = context
+    ? contextualOutputSchema.safeParse(result.value).data
+    : undefined;
+  const generated = context
+    ? contextual
+    : generationOutputSchema.safeParse(result.value).data;
   const raw = result.rawOutput == null ? null : { output: result.rawOutput };
   if (!generated) {
-    await checkpoint?.({ original: null, raw, usage: result.usage });
-    return { ...result, original: null, value: null };
+    await checkpoint?.({
+      original: null,
+      raw,
+      usage: result.usage,
+      usedSources: [],
+    });
+    return { ...result, original: null, value: null, usedSources: [] };
   }
-  const { paragraphs, expansions = [], ...metadata } = generated;
+  const { title, summary, argument, paragraphs, expansions = [] } = generated;
   // Some models return a Markdown heading as its own array entry.
   // Attach it to the following paragraph before counting prose blocks.
-  const markdown = paragraphs
+  let markdown = paragraphs
     .join("\n\n")
     .replace(/\r\n?/g, "\n")
     .replace(/^(#{2,3} [^\n]+)\n\n(?=[^#\n])/gm, "$1\n");
+  let usedSources = sources.map((_, index) => index);
+  let editorial: EditorialDecision | undefined;
+  if (context && contextual) {
+    const { choice } = contextual;
+    const brief = context.briefs.find(({ id }) => id === choice.briefId);
+    usedSources = [...new Set(citationIds(markdown).map((id) => id - 1))].sort(
+      (a, b) => a - b,
+    );
+    if (
+      !brief ||
+      usedSources.some((index) => !sources[index]) ||
+      (brief.mode === "contemporanea" &&
+        !usedSources.some((index) => context.freshSources.includes(index + 1)))
+    ) {
+      await checkpoint?.({
+        original: null,
+        raw,
+        usage: result.usage,
+        usedSources: [],
+      });
+      return { ...result, original: null, value: null, usedSources: [] };
+    }
+    markdown = markdown.replace(
+      /\[S([1-3])\]/g,
+      (_, id: string) => "[S" + (usedSources.indexOf(Number(id) - 1) + 1) + "]",
+    );
+    editorial = {
+      ...choice,
+      knowledgeVersion: context.knowledgeVersion,
+      mode: brief.mode,
+      cluster: brief.cluster,
+      theme: brief.theme,
+      ...(brief.keyword ? { keyword: brief.keyword } : {}),
+    };
+    if (!choice.link || !brief.links.includes(choice.link))
+      delete editorial.link;
+  }
+  const metadata = {
+    title,
+    summary,
+    argument,
+    ...(editorial ? { editorial } : {}),
+  };
   const blocks = markdown.split(/\n\s*\n/);
   const original =
     generationSchema.safeParse({ ...metadata, markdown }).data ?? null;
-  await checkpoint?.({ original, raw, usage: result.usage });
+  await checkpoint?.({ original, raw, usage: result.usage, usedSources });
   if (!original || blocks.length < 5 || blocks.length > 12)
-    return { ...result, original, value: null };
+    return { ...result, original, value: null, usedSources };
   return {
     ...result,
     original,
+    usedSources,
     value: {
       ...metadata,
-      markdown: fitEditorialBody(blocks, expansions, sources.length),
+      markdown: fitEditorialBody(blocks, expansions, usedSources.length),
     },
   };
 }
@@ -696,7 +816,9 @@ export function editorialPayload(
     generation: {
       model: EDITORIAL_MODEL,
       verificationModel: VERIFIER,
-      promptVersion: PROMPT_VERSION,
+      promptVersion: article.editorial
+        ? EDITORIAL_CONTEXT_PROMPT
+        : PROMPT_VERSION,
       reservedNeurons: EDITORIAL_RESERVATION,
     },
   });

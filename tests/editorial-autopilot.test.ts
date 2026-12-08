@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import test, { after, before, beforeEach } from "node:test";
@@ -22,6 +22,7 @@ import {
 } from "../src/editorial-autopilot";
 import {
   EDITORIAL_RESERVATION,
+  type EditorialContext,
   generateEditorialArticle,
   editorialPayload,
   reserveEditorialBudget,
@@ -98,7 +99,7 @@ before(async () => {
   // Resolve the runtime pinned by Studio's Wrangler. The older workerd in
   // Lastro does not support Studio's production compatibility date.
   const studioRequire = createRequire(
-    join(studioDir, "node_modules", "wrangler", "package.json"),
+    await realpath(join(studioDir, "node_modules", "wrangler", "package.json")),
   );
   const runtime = studioRequire("miniflare") as typeof import("miniflare");
   studioRuntime = new runtime.Miniflare(
@@ -121,6 +122,10 @@ before(async () => {
       outboundService: (request) => {
         if (request.method !== "GET") outboundWrites++;
         const path = new URL(request.url).pathname;
+        if (path === "/sitemap.xml")
+          return new Response(
+            "<urlset><url><loc>https://marioserafim.com.br/blog/artigo-manual</loc></url><url><loc>https://marioserafim.com.br/servicos/design-editorial</loc></url></urlset>",
+          );
         if (
           request.method === "GET" &&
           path.endsWith("/contents/src/content/posts")
@@ -1055,7 +1060,10 @@ test(
     let dropReceipt = true;
     env.STUDIO = {
       fetch: async (input: Request) => {
-        const response = await realStudio.fetch(input);
+        const response =
+          new URL(input.url).pathname === EDITORIAL_MEMORY
+            ? await send(EDITORIAL_MEMORY) // Exercise legacy clients and pending v1 deliveries.
+            : await realStudio.fetch(input);
         if (new URL(input.url).pathname === EDITORIAL_ARTICLES) {
           studioCalls++;
           if (dropReceipt) {
@@ -1210,7 +1218,14 @@ test(
       }
       return { ...result, response: JSON.stringify(data) };
     };
-    env.STUDIO = realStudio;
+    env.STUDIO = {
+      fetch: async (request: Request) =>
+        realStudio.fetch(
+          new URL(request.url).pathname === EDITORIAL_MEMORY
+            ? await sign(new Request(studioOrigin + EDITORIAL_MEMORY), secret)
+            : request,
+        ),
+    } as Fetcher;
     const run = await queueEditorialRun(env);
     await runEditorialQueue(env, Date.now(), run.id);
     const review = (await editorialOverview(env)).latestDraft;
@@ -1338,3 +1353,230 @@ test(
     assert.equal(outboundWrites, 0);
   },
 );
+
+test(
+  "Fase 04 delivers privately without Radar evidence and keeps factual findings active",
+  {
+    skip: !studioDir && "Provide EDITORIAL_STUDIO_DIR after building Studio",
+  },
+  async () => {
+    await studioDb.batch([
+      studioDb.prepare("DELETE FROM drafts"),
+      studioDb.prepare("DELETE FROM editorial_autopilot_receipts"),
+    ]);
+    env.STUDIO = realStudio;
+    let reject = false;
+    let chosen = "";
+    let context: any;
+    env.AI!.run = async (_model, input) => {
+      aiCalls++;
+      const data = JSON.parse(input.messages[1].content);
+      if (data.blocks) {
+        assert.equal(data.sources.length, 0);
+        return {
+          response: {
+            portuguese: true,
+            coherent: true,
+            blocks: data.blocks.map(({ index }: { index: number }) => ({
+              index,
+              verdict: reject && index === 3 ? "unsupported" : "interpretation",
+              quotes: [],
+            })),
+          },
+          usage: fakeUsage,
+        };
+      }
+      context = data;
+      const brief = data.briefs.find((item: { links: string[] }) =>
+        item.links.includes("/servicos/design-editorial"),
+      );
+      chosen = brief.id;
+      const title = reject ? "Dados e decisões" : "A pasta de amostras";
+      const example =
+        "Imagine uma pasta com amostras de papel. A página em branco serviria para comparar o toque antes de escolher o acabamento. ";
+      return {
+        response: {
+          title,
+          summary: "Uma hipótese sobre a escolha de papel.",
+          argument: reject
+            ? "Um ensaio sobre uma alegação sem amparo."
+            : "Uma pausa antes de aprovar o papel.",
+          paragraphs: Array.from({ length: 5 }, () =>
+            (example.repeat(3) + "A escolha ficaria para depois.").trim(),
+          ),
+          choice: {
+            briefId: chosen,
+            rationale: "Uma decisão de projeto boa para discussão.",
+            seoTitle: "Como pensar a escolha de papel",
+            seoDescription: "O papel de uma amostra em uma decisão editorial.",
+            imageBrief: "Doodle de uma mão com papel sobre o fundo gelo.",
+            link: "/servicos/design-editorial",
+          },
+        },
+        usage: fakeUsage,
+      };
+    };
+    const today = new Date().toISOString().slice(0, 10);
+    const release = Date.parse(today + "T11:00:00.000Z");
+    if (Date.now() >= release) {
+      await setEditorialAutomation(env, true);
+      await scheduledEditorial(env, release, release + 1);
+      await scheduledEditorial(env, release, release + 1);
+    } else {
+      const run = await queueEditorialRun(env);
+      await runEditorialQueue(env, Date.now(), run.id);
+    }
+    const firstRun = (await editorialOverview(env)).history[0];
+    assert.equal(context.sources.length, 0);
+    assert.equal(context.preferred, "estrategica");
+    assert.ok(
+      context.recentAngles.some(
+        (item: { title: string }) => item.title === "Artigo manual no blog",
+      ),
+      JSON.stringify(context),
+    );
+    assert.ok(
+      context.briefs.every(
+        (brief: { mode: string }) => brief.mode !== "contemporanea",
+      ),
+    );
+    assert.equal(
+      firstRun.status,
+      "draft_created",
+      JSON.stringify({ firstRun, briefs: context.briefs }),
+    );
+    assert.equal(aiCalls, 2);
+    const saved = await studioDb
+      .prepare("SELECT id, markdown, sourceSha FROM drafts")
+      .first<{
+        id: string;
+        markdown: string;
+        sourceSha: string | null;
+      }>();
+    assert.equal(saved?.sourceSha, null);
+    assert.match(saved!.markdown, /seo_title: Como pensar a escolha de papel/);
+    assert.doesNotMatch(
+      saved!.markdown,
+      /publish_at|Referências consultadas|\/servicos\//,
+    );
+    const receipt = await studioDb
+      .prepare("SELECT metadata FROM editorial_autopilot_receipts")
+      .first<{ metadata: string }>();
+    assert.equal(JSON.parse(receipt!.metadata).editorial.briefId, chosen);
+    assert.equal(
+      JSON.parse(receipt!.metadata).editorial.link,
+      "/servicos/design-editorial",
+    );
+    const payload = await db
+      .prepare("SELECT payload FROM editorial_autopilot_runs")
+      .first<{ payload: string }>();
+    const article = parseEditorialArticle(JSON.parse(payload!.payload));
+    assert.equal(article.references.length, 0);
+    assert.throws(() =>
+      parseEditorialArticle({ ...article, editorial: undefined }),
+    );
+    assert.throws(() =>
+      parseEditorialArticle({
+        ...article,
+        editorial: { ...article.editorial, mode: "contemporanea" },
+      }),
+    );
+    const unauthorized = await realStudio.fetch(
+      new Request(studioOrigin + EDITORIAL_MEMORY + "?context=4"),
+    );
+    assert.equal(unauthorized.status, 401);
+    reject = true;
+    const another = await queueEditorialHomologation(
+      env,
+      "11111111-1111-4111-8111-111111111111",
+    );
+    await runEditorialQueue(env, Date.now(), another.id);
+    const blocked = await db
+      .prepare("SELECT status, reason FROM editorial_autopilot_runs WHERE id=?")
+      .bind(another.id)
+      .first();
+    assert.deepEqual(blocked, { status: "needs_review", reason: "critical" });
+    assert.equal(
+      (
+        await studioDb
+          .prepare("SELECT COUNT(*) n FROM drafts")
+          .first<{ n: number }>()
+      )?.n,
+      1,
+    );
+    assert.equal(outboundWrites, 0);
+  },
+);
+
+test("Fase 04 cites evidence by claim and only accepts contemporary choices with a fresh citation", async () => {
+  const context: EditorialContext & { freshSources: number[] } = {
+    knowledgeVersion: "test-4",
+    position: "",
+    scope: "",
+    voice: "",
+    preferred: "autoral",
+    recentAngles: [],
+    freshSources: [2],
+    briefs: [
+      {
+        id: "A01",
+        mode: "autoral",
+        cluster: "C4",
+        category: "referencias",
+        theme: "Repertório",
+        angle: "Uma decisão",
+        links: [],
+      },
+      {
+        id: "RADAR",
+        mode: "contemporanea",
+        cluster: "C4",
+        category: "referencias",
+        theme: "Uma notícia",
+        angle: "Um fato",
+        links: [],
+      },
+    ],
+  };
+  const { markdown, ...metadata } = editorialDraft;
+  let briefId = "A01",
+    cited = 2;
+  env.AI!.run = async () => ({
+    response: {
+      ...metadata,
+      paragraphs: markdown
+        .replace(/\[S[1-3]\]/g, "")
+        .split("\n\n")
+        .map((paragraph, index) =>
+          index === 1 ? paragraph + " [S" + cited + "]" : paragraph,
+        ),
+      choice: {
+        briefId,
+        rationale: "Um aspecto relevante para a tese.",
+        seoTitle: "Uma decisão de projeto",
+        seoDescription: "Uma tese em desenvolvimento.",
+        imageBrief: "Duas linhas em preto e vermelho.",
+        link: "/servicos/pagina-futura",
+      },
+    },
+    usage: fakeUsage,
+  });
+  const generate = () =>
+    generateEditorialArticle(
+      env,
+      "Pauta",
+      sources,
+      utcDay(),
+      undefined,
+      context,
+    );
+  const authorial = await generate();
+  assert.deepEqual(authorial.usedSources, [1]);
+  assert.match(authorial.value!.markdown, /\[S1\]/);
+  assert.doesNotMatch(authorial.value!.markdown, /\[S[23]\]/);
+  assert.equal(authorial.value!.editorial?.link, undefined);
+  briefId = "RADAR";
+  assert.equal((await generate()).value?.editorial?.mode, "contemporanea");
+  cited = 1;
+  assert.equal((await generate()).value, null);
+});
