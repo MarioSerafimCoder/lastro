@@ -1022,10 +1022,18 @@ export async function runEditorialQueue(
         }
         evidence = group?.sources ?? [];
         category = group?.category ?? null;
-        const freshSources = evidence.flatMap(({ reference }, index) => {
+        const fresh = ({ reference }: SourceEvidence) => {
           const age = at - Date.parse(reference.publishedAt);
-          return age >= 0 && age <= 7 * 86400000 ? [index + 1] : [];
-        });
+          return age >= 0 && age <= 7 * 86400000;
+        };
+        if (context && evidence.some(fresh))
+          evidence = [
+            ...evidence.filter(fresh),
+            ...evidence.filter((source) => !fresh(source)),
+          ];
+        const freshSources = evidence.flatMap((source, index) =>
+          fresh(source) ? [index + 1] : [],
+        );
         const theme = group?.theme ?? "Pauta editorial sem gancho noticioso";
         const contemporary: EditorialBrief[] =
           group && freshSources.length

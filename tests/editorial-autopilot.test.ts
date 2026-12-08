@@ -1541,36 +1541,46 @@ test("Fase 04 cites evidence by claim and only accepts contemporary choices with
   const { markdown, ...metadata } = editorialDraft;
   let briefId = "A01",
     cited = 2;
-  env.AI!.run = async () => ({
-    response: {
-      ...metadata,
-      paragraphs: markdown
-        .replace(/\[S[1-3]\]/g, "")
-        .split("\n\n")
-        .map((paragraph, index) =>
-          index === 1 ? paragraph + " [S" + cited + "]" : paragraph,
-        ),
-      choice: {
-        briefId,
-        rationale: "Um aspecto relevante para a tese.",
-        seoTitle: "Uma decisão de projeto",
-        seoDescription: "Uma tese em desenvolvimento.",
-        imageBrief: "Duas linhas em preto e vermelho.",
-        link: "/servicos/pagina-futura",
+  let inputBytes = 0;
+  env.AI!.run = async (_model, input) => {
+    inputBytes = new TextEncoder().encode(JSON.stringify(input)).length;
+    return {
+      response: {
+        ...metadata,
+        paragraphs: markdown
+          .replace(/\[S[1-3]\]/g, "")
+          .split("\n\n")
+          .map((paragraph, index) =>
+            index === 1 ? paragraph + " [S" + cited + "]" : paragraph,
+          )
+          .join("\n\n"),
+        choice: {
+          briefId,
+          rationale: "Um aspecto relevante para a tese. ".repeat(12).trim(),
+          seoTitle: "Uma decisão de projeto",
+          seoDescription: "Uma tese em desenvolvimento.",
+          imageBrief: "Duas linhas em preto e vermelho.",
+          link: "/servicos/pagina-futura",
+        },
       },
-    },
-    usage: fakeUsage,
-  });
+      usage: fakeUsage,
+    };
+  };
   const generate = () =>
     generateEditorialArticle(
       env,
       "Pauta",
-      sources,
+      sources.map((source) => ({
+        ...source,
+        text: "Observação acessível. ".repeat(130),
+      })),
       utcDay(),
       undefined,
       context,
     );
   const authorial = await generate();
+  assert.ok(inputBytes > 0 && inputBytes <= 10000);
+  assert.ok(authorial.value!.editorial!.rationale.length <= 260);
   assert.deepEqual(authorial.usedSources, [1]);
   assert.match(authorial.value!.markdown, /\[S1\]/);
   assert.doesNotMatch(authorial.value!.markdown, /\[S[23]\]/);
