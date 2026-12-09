@@ -73,4 +73,4 @@ Até essa evidência existir, manter GA4/GSC/Studio externos, Realtime e decisõ
 
 ## Revisões locais
 
-Branches existentes: codex/phase05-intelligence em ambos os worktrees. Não houve push. SHAs das bases recebidas: Lastro 5fb5623c45d8fec674589b038de353d5f55d3600 (documentação) e Studio 2ce68cf815f46c79bc46f2a085af55face5309c5. Commits locais de implementação: Lastro 7ad519b216ea4e5807827830f270e933f66a18e2; Studio 9a98d0f3c335253dbf945a8739a2b266dce926e6.
+Branches existentes: codex/phase05-intelligence em ambos os worktrees. Não houve push. SHAs das bases recebidas: Lastro 5fb5623c45d8fec674589b038de353d5f55d3600 (documentação) e Studio 2ce68cf815f46c79bc46f2a085af55face5309c5. Commits locais de implementação: Lastro 60e59a06fcbbdc0c09720c0df2b2f749ef03bde2; Studio 9a98d0f3c335253dbf945a8739a2b266dce926e6.
