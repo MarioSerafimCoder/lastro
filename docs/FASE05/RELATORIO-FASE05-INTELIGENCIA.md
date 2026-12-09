@@ -50,7 +50,7 @@ Reserva local prevista em uma execução que precise preencher todos os snapshot
 
 Cada relatório GA4 reserva 500 unidades; cada combinação GA4 desconhecida reserva mais 500 uma única vez por solicitação para checkCompatibility. GSC e Studio reservam uma unidade por consulta/página. São unidades internas do gate e não provam a franquia nem o custo do provedor. Sem atestação atual e suficiente da franquia compartilhada, o preflight não grava jobs; o worker reserva novamente antes de token ou rede.
 
-Não houve chamada real a Google ou Studio, refresh OAuth, migration remota, ativação ou deploy.
+Não houve chamadas reais a Google ou Studio, nem refresh OAuth. Os commits foram promovidos para main no Lastro (fc589fa8241bc478068a4d986dac5c0a6d28eec5) e no Studio (84e6e5ae4c5045d88c8b4c3f6ddf9bea04242297). Até a conclusão deste relatório não houve migration remota, ativação ou deploy. O plano Cloudflare Workers Free foi confirmado; a autorização Wrangler expirou aguardando consentimento manual, e a tela solicitava 30 permissões de conta. Deploy pendente de autorização.
 
 ## Homologação executada
 
@@ -73,4 +73,4 @@ Até essa evidência existir, manter GA4/GSC/Studio externos, Realtime e decisõ
 
 ## Revisões locais
 
-Branches existentes: codex/phase05-intelligence em ambos os worktrees. Não houve push. SHAs das bases recebidas: Lastro 5fb5623c45d8fec674589b038de353d5f55d3600 (documentação) e Studio 2ce68cf815f46c79bc46f2a085af55face5309c5. Commits locais de implementação: Lastro 60e59a06fcbbdc0c09720c0df2b2f749ef03bde2; Studio 9a98d0f3c335253dbf945a8739a2b266dce926e6.
+Branches locais codex/phase05-intelligence foram promovidas por fast-forward a main. SHAs publicados: Lastro fc589fa8241bc478068a4d986dac5c0a6d28eec5; Studio 84e6e5ae4c5045d88c8b4c3f6ddf9bea04242297. Bases recebidas: Lastro 5fb5623c45d8fec674589b038de353d5f55d3600 e Studio 2ce68cf815f46c79bc46f2a085af55face5309c5. Commits de implementação: Lastro 60e59a06fcbbdc0c09720c0df2b2f749ef03bde2; Studio 9a98d0f3c335253dbf945a8739a2b266dce926e6. Deploy de produção pendente.

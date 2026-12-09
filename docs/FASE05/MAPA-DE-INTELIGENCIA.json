@@ -237,7 +237,9 @@
     "productionMigration": false,
     "activation": false,
     "deploy": false,
-    "push": false,
+    "push": true,
+    "lastroMainSha": "fc589fa8241bc478068a4d986dac5c0a6d28eec5",
+    "studioMainSha": "84e6e5ae4c5045d88c8b4c3f6ddf9bea04242297",
     "phase05Complete": false
   }
 }
