@@ -1,8 +1,7 @@
 import RadarBoard from "./RadarBoard";
 import { clearJarvisSession } from "./jarvis-client";
-import Opportunities from "./Opportunities";
 import Newsletters from "./Newsletters";
-import Analytics from "./Analytics";
+import Intelligence from "./Intelligence";
 import Health from "./Health";
 import Ecosystem, { useEcosystem, StudioDraftAction } from "./Ecosystem";
 import Select from "./Select";
@@ -72,8 +71,7 @@ const areas: { id: Area; label: string; index: string }[] = [
   { id: "oficina", label: "Oficina", index: "03" },
   { id: "publicacoes", label: "Publicações", index: "04" },
   { id: "curadoria", label: "Curadoria", index: "05" },
-  { id: "analytics", label: "Analytics", index: "06" },
-  { id: "oportunidades", label: "Oportunidades", index: "07" },
+  { id: "inteligencia", label: "Inteligência", index: "07" },
   { id: "newsletters", label: "Newsletters", index: "08" },
   { id: "saude", label: "Saúde do Ecossistema", index: "09" },
   { id: "autopiloto-editorial", label: "Autopiloto Editorial", index: "10" },
@@ -84,6 +82,11 @@ const navigationGroups = [
 ];
 const navArea = (): Area => {
   const path = location.pathname.slice(1);
+  if (path === "analytics" || path === "oportunidades") {
+    const hash = path === "oportunidades" ? "#conversao" : "";
+    history.replaceState({}, "", `/inteligencia${hash}`);
+    return "inteligencia";
+  }
   return areas.some((a) => a.id === path) ? (path as Area) : "for-you";
 };
 const errorText = (err: unknown) =>
@@ -249,18 +252,17 @@ function WorkspaceApp({ onLogout }: { onLogout: () => void }) {
   useEffect(() => {
     localStorage.setItem("lastro-feed-view", view);
   }, [view]);
-  const navigate = (to: Area) => {
-    if (area !== to) {
+  const navigate = (to: Area, anchor = "") => {
+    if (area !== to || anchor) {
       positions.current[area] = document.getElementById("main")?.scrollTop ?? 0;
       activeArea.current = to;
-      history.pushState({}, "", `/${to}`);
+      history.pushState({}, "", `/${to}${anchor}`);
       transitionLayout(() => {
         setArea(to);
         requestAnimationFrame(() =>
-          document.getElementById("main")?.scrollTo({
-            top: positions.current[to] ?? 0,
-            behavior: "instant",
-          }),
+          anchor
+            ? document.querySelector(anchor)?.scrollIntoView({ behavior: "instant", block: "start" })
+            : document.getElementById("main")?.scrollTo({ top: positions.current[to] ?? 0, behavior: "instant" }),
         );
       });
     }
@@ -611,9 +613,9 @@ function WorkspaceApp({ onLogout }: { onLogout: () => void }) {
     notify(`Descoberta entre as referências carregadas: ${item.title}`);
   };
   const jarvisAction = (action: string) => {
-    if (action === "analytics") navigate("analytics");
+    if (action === "analytics") navigate("inteligencia");
     else if (action === "saude") navigate("saude");
-    else if (action === "opportunities") navigate("oportunidades");
+    else if (action === "opportunities") navigate("inteligencia", "#conversao");
     else if (action === "newsletters") navigate("newsletters");
     else if (action === "publications") navigate("publicacoes");
     else if (action === "studio") {
@@ -706,10 +708,8 @@ function WorkspaceApp({ onLogout }: { onLogout: () => void }) {
                       <Filter size={18} />
                     ) : a.id === "publicacoes" ? (
                       <Newspaper size={18} />
-                    ) : a.id === "analytics" ? (
+                    ) : a.id === "inteligencia" ? (
                       <ChartNoAxesCombined size={18} />
-                    ) : a.id === "oportunidades" ? (
-                      <Lightbulb size={18} />
                     ) : a.id === "newsletters" ? (
                       <Mail size={18} />
                     ) : a.id === "saude" ? (
@@ -812,13 +812,11 @@ function WorkspaceApp({ onLogout }: { onLogout: () => void }) {
                     ? "Oficina de ideias"
                     : area === "curadoria"
                       ? "Curadoria editorial"
-                      : area === "analytics"
-                        ? "Analytics do portfólio"
+                      : area === "inteligencia"
+                        ? "Inteligência"
                         : area === "saude"
                           ? "Saúde do Ecossistema"
-                          : area === "oportunidades"
-                            ? "Oportunidades"
-                            : area === "newsletters"
+                          : area === "newsletters"
                               ? "Newsletters"
                               : area === "autopiloto-editorial"
                                 ? "Autopiloto Editorial"
@@ -833,13 +831,11 @@ function WorkspaceApp({ onLogout }: { onLogout: () => void }) {
                     ? "Das referências a uma proposta com direção."
                     : area === "curadoria"
                       ? "A origem importa. O critério também."
-                      : area === "analytics"
-                        ? "Dados reais para acompanhar a leitura do seu trabalho."
+                      : area === "inteligencia"
+                        ? "Sinais de audiência, conteúdo, busca orgânica e conversão em uma visão editorial."
                         : area === "saude"
                           ? "Acompanhe o que funciona e saiba onde agir quando algo precisar de atenção."
-                          : area === "oportunidades"
-                            ? "Acompanhe conversas e próximos passos de cada projeto."
-                            : area === "newsletters"
+                          : area === "newsletters"
                               ? "Acompanhe os leitores que chegam pelas suas edições."
                               : area === "autopiloto-editorial"
                                 ? "Artigos desenvolvidos a partir do Radar e enviados para revisão no Studio."
@@ -1323,9 +1319,8 @@ function WorkspaceApp({ onLogout }: { onLogout: () => void }) {
           />
         )}
         {area === "publicacoes" && <Ecosystem ecosystem={ecosystem} />}
-        {area === "analytics" && <Analytics />}
+        {area === "inteligencia" && <Intelligence />}
         {area === "saude" && <Health navigate={navigate} />}
-        {area === "oportunidades" && <Opportunities />}
         {area === "newsletters" && <Newsletters />}
         {area === "autopiloto-editorial" && <EditorialAutopilot />}
       </main>

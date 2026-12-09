@@ -5,6 +5,7 @@ export const areas = [
   "oficina",
   "publicacoes",
   "curadoria",
+  "inteligencia",
   "analytics",
   "oportunidades",
   "newsletters",

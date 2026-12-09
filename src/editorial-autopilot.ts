@@ -27,6 +27,7 @@ import type {
 import { first, id, rows, stmt } from "./db";
 import type { Env } from "./env";
 import { ApiFault } from "./errors";
+import { cachedEditorialSignal } from "./intelligence";
 import { remote, RemoteIntegrationFault } from "./integration";
 import { editorialDay } from "./schedule";
 import { googleTrends, googleTrendsStatus } from "./google-trends";
@@ -685,38 +686,7 @@ async function editorialSignal(
   context: NonNullable<Awaited<ReturnType<typeof editorialMemory>>["context"]>,
   at: number,
 ) {
-  try {
-    const cache = await first<{ body_json: string }>(
-      env.DB,
-      "SELECT body_json FROM analytics_cache WHERE id='gsc-28' AND error IS NULL AND fetched_at BETWEEN ? AND ?",
-      at - 7 * 86400000,
-      at,
-    );
-    if (!cache) return undefined;
-    const parsed = editorialSignalsSchema.safeParse(
-      JSON.parse(cache.body_json),
-    );
-    if (!parsed.success) return undefined;
-    const brief = context.briefs.find(({ keyword, links }) => {
-      if (!keyword) return false;
-      const key = terms(keyword);
-      return (
-        parsed.data.queryOpportunities.some(
-          ({ key: query, impressions }) =>
-            impressions >= 50 &&
-            [...terms(query)].filter((word) => key.has(word)).length >= 2,
-        ) ||
-        parsed.data.opportunities.some(
-          ({ key: url, ga4 }) =>
-            (ga4?.sessions ?? 0) >= 30 &&
-            links.some((link) => url === "https://marioserafim.com.br" + link),
-        )
-      );
-    });
-    return brief?.id;
-  } catch {
-    return undefined;
-  }
+  return cachedEditorialSignal(env, context, at);
 }
 
 export async function editorialEligibility(

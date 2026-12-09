@@ -452,6 +452,23 @@ async function mockApi(
   return { calls };
 }
 
+async function mockIntelligenceApi(page: Page) {
+  await page.route("**/api/intelligence/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/overview")) return route.fulfill({ json: {
+      version: "intelligence-1.0", generatedAt: "2026-12-09T12:00:00.000Z", filters: { days: 28, scope: "all" },
+      sources: Object.fromEntries(["ga4", "gsc", "studio"].map((source) => [source, { state: "pending", fetchedAt: null, stale: true, errorCode: null }])),
+      metrics: ["active_users", "sessions", "views", "engagement_rate", "search_clicks", "generate_lead"].map((id) => ({ id, source: id === "search_clicks" ? "gsc" : "ga4", unit: "count", value: null, state: "pending" })),
+      comparisons: [], insights: [], jobs: { pending: 0 }, realtime: { state: "conditioned", reason: "stream_not_verified" },
+    } });
+    if (path.endsWith("/content")) return route.fulfill({ json: { state: "pending", items: [], coverage: { complete: false, truncated: false }, strategy: null } });
+    if (path.endsWith("/search")) return route.fulfill({ json: { state: "pending", items: [], aggregation: "byPage" } });
+    if (path.endsWith("/conversions")) return route.fulfill({ json: { state: "pending", events: ["service_view", "contact_click", "whatsapp_click", "form_start", "generate_lead", "blog_to_service"].map((name) => ({ name, value: null, state: "pending", reason: "not_collected" })) } });
+    if (path.endsWith("/insights")) return route.fulfill({ json: { state: "insufficient", items: [] } });
+    return route.fulfill({ status: 202, json: { state: "quota_blocked", jobs: [] } });
+  });
+}
+
 test("Comparação premium: desktop/mobile, claro/escuro", async ({ page }) => {
   const stage = process.env.LASTRO_CAPTURE_STAGE ?? "after";
   await mkdir(`.wrangler/premium/${stage}`, { recursive: true });
@@ -1061,27 +1078,14 @@ test("Saúde do Ecossistema e Pesquisa Orgânica no celular", async ({
     .getByRole("button", { name: "Ver tarefas com falha" })
     .click();
   await expect(page).toHaveURL(/\/publicacoes$/);
+  await mockIntelligenceApi(page);
   await page.goto("/analytics");
-  const analytics = page.getByRole("region", { name: "Google Analytics" });
-  await expect(
-    analytics.getByRole("img", { name: /Sessões por dia/ }),
-  ).toBeVisible();
-  await analytics.getByText("Ver valores por dia", { exact: true }).click();
-  await expect(
-    analytics.getByRole("rowheader", { name: "03/11/2026" }),
-  ).toBeVisible();
-  expect(analyticsReads).toBe(1);
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
-  const organic = page.getByRole("region", { name: "Pesquisa Orgânica" });
-  await expect(organic.getByText("34", { exact: true })).toBeVisible();
-  await expect(
-    organic.getByText("Cruzamento com GA4 indisponível para este snapshot."),
-  ).toBeVisible();
-  expect(searchUpdates).toBe(1);
+  await expect(page).toHaveURL(/\/inteligencia$/);
+  const intelligence = page.getByRole("region", { name: "Inteligência" });
+  await expect(intelligence.getByRole("heading", { name: "Visão geral" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Busca orgânica" })).toBeVisible();
+  expect(analyticsReads).toBe(0);
+  expect(searchUpdates).toBe(0);
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -1091,7 +1095,7 @@ test("Saúde do Ecossistema e Pesquisa Orgânica no celular", async ({
   await page.getByRole("button", { name: "Ativar tema claro" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(
-    analytics.getByRole("img", { name: /Visualizações por dia/ }),
+    intelligence.getByRole("heading", { name: "Visão geral" }),
   ).toBeVisible();
   expect(
     await page.evaluate(
@@ -1737,12 +1741,13 @@ test("Ecossistema: rascunho assíncrono preserva prompt e reutiliza vínculo", a
 });
 
 for (const width of [1280, 390])
-  test(`commercial panels remain private, editable and responsive at ${width}px`, async ({
+  test(`legacy opportunity alias redirects; private API and newsletters remain available at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await mockApi(page, 0);
-    let item = {
+    await mockIntelligenceApi(page);
+    const item = {
       id: "12345678-1234-4234-8234-123456789012",
       name: "Contato sintético",
       email: "synthetic@example.invalid",
@@ -1756,15 +1761,7 @@ for (const width of [1280, 390])
       notes: "",
       next_contact: null as string | null,
     };
-    await page.route("**/api/opportunities**", async (route) => {
-      const req = route.request();
-      if (req.method() === "PATCH") {
-        item = { ...item, ...req.postDataJSON() };
-        await route.fulfill({ json: { updated: true } });
-      } else if (req.method() === "DELETE") {
-        await route.fulfill({ json: { deleted: true } });
-      } else await route.fulfill({ json: { items: [item] } });
-    });
+    await page.route("**/api/opportunities**", async (route) => route.fulfill({ json: { items: [item] } }));
     await page.route("**/api/newsletters?*", (route) =>
       route.fulfill({
         json: {
@@ -1795,20 +1792,11 @@ for (const width of [1280, 390])
       }),
     );
     await page.goto("/oportunidades");
-    await expect(
-      page.getByRole("heading", { name: "Oportunidades", exact: true }),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Abrir detalhes" }).click();
-    await page
-      .getByLabel("Observações privadas")
-      .fill("Acompanhar proposta sintética");
-    await page
-      .getByLabel("Status da oportunidade", { exact: true })
-      .last()
-      .selectOption("em_conversa");
-    await page.getByRole("button", { name: "Salvar", exact: true }).click();
-    await expect(page.getByText("Branding · Em conversa")).toBeVisible();
-    expect(item.notes).toBe("Acompanhar proposta sintética");
+    await expect(page).toHaveURL(/\/inteligencia#conversao$/);
+    await expect(page.getByRole("heading", { name: "Conversão" })).toBeVisible();
+    const records = await page.evaluate(async () => (await fetch("/api/opportunities")).json());
+    expect(records.items).toHaveLength(1);
+    await expect(page.getByText("Contato sintético")).toHaveCount(0);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -1909,6 +1897,7 @@ for (const width of [1280, 390])
         result = { navigation: "opportunities", action: notice.action };
       await route.fulfill({ json: result });
     });
+    await mockIntelligenceApi(page);
     await page.route("**/api/opportunities", (route) =>
       route.fulfill({
         json: {
@@ -1957,12 +1946,9 @@ for (const width of [1280, 390])
     await page
       .getByRole("button", { name: "Revisar ação", exact: true })
       .click();
-    await expect(
-      page.getByRole("heading", { name: "Oportunidades", exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("article", { name: "Detalhes da oportunidade" }),
-    ).toBeVisible();
+    await expect(page).toHaveURL(/\/inteligencia#conversao$/);
+    await expect(page.getByRole("heading", { name: "Conversão" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Oportunidades", exact: true })).toHaveCount(0);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -2656,4 +2642,45 @@ test("Busca única no topo abre resultados no Radar sem controles de filtro", as
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
+});
+
+test("Fase 05B: Inteligência consolida navegação, estados e alias em desktop/mobile", async ({ page }) => {
+  await mockApi(page);
+  await page.route("**/api/intelligence/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/overview")) return route.fulfill({ json: {
+      version: "intelligence-1.0", generatedAt: "2026-12-09T12:00:00.000Z", filters: { days: 28, scope: "all" },
+      sources: { ga4: { state: "available", stale: false }, gsc: { state: "available", stale: false }, studio: { state: "available", stale: false } },
+      metrics: [
+        { id: "active_users", value: 128, state: "available" }, { id: "sessions", value: 174, state: "available" },
+        { id: "views", value: 246, state: "available" }, { id: "engagement_rate", value: 0.52, state: "available" },
+        { id: "search_clicks", value: 39, state: "available" }, { id: "generate_lead", value: null, state: "conditioned" },
+      ], insights: [], realtime: { state: "conditioned", reason: "stream_not_verified" },
+    } });
+    if (path.endsWith("/content")) return route.fulfill({ json: { state: "insufficient", items: [{ id: "blog:fixture", title: "Como uma identidade visual continua útil", category: "identidade-visual", status: "published", canonicalVerified: false }], coverage: { complete: false } } });
+    if (path.endsWith("/search")) return route.fulfill({ json: { state: "pending", aggregation: "byPage", data: null } });
+    if (path.endsWith("/conversions")) return route.fulfill({ json: { state: "conditioned", events: ["service_view","contact_click","whatsapp_click","form_start","generate_lead","blog_to_service"].map((name) => ({ name, value: null, state: "conditioned", reason: "fixture" })) } });
+    if (path.endsWith("/insights")) return route.fulfill({ json: { state: "insufficient", items: [] } });
+    return route.fulfill({ status: 404, json: { error: { message: "fixture route missing" } } });
+  });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("/analytics");
+  await expect(page).toHaveURL(/\/inteligencia$/);
+  await expect(page.getByRole("heading", { name: "Inteligência", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Inteligência", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Analytics", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Oportunidades", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Conteúdo e interesses" })).toBeVisible();
+  await expect(page.getByText("URL pública não verificada")).toBeVisible();
+  await page.evaluate(() => { const main = document.querySelector("main#main"); if (main) main.scrollTop = 0; });
+  await mkdir(".wrangler/intelligence-preview", { recursive: true });
+  await page.screenshot({ path: ".wrangler/intelligence-preview/desktop-fixture.png", animations: "disabled" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".intelligence")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.evaluate(() => { const main = document.querySelector("main#main"); if (main) main.scrollTop = 430; });
+  await page.screenshot({ path: ".wrangler/intelligence-preview/mobile-fixture.png", animations: "disabled" });
+  await page.goto("/oportunidades");
+  await expect(page).toHaveURL(/\/inteligencia#conversao$/);
+  await expect(page.locator("#conversao")).toBeVisible();
 });

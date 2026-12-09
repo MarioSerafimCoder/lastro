@@ -6,6 +6,7 @@ export type Area =
   | "oficina"
   | "publicacoes"
   | "curadoria"
+  | "inteligencia"
   | "analytics"
   | "oportunidades"
   | "newsletters"

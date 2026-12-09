@@ -8,6 +8,11 @@ export const dialogueIntents = [
   "priorities",
   "health.overview",
   "search.organic",
+  "intelligence.overview",
+  "intelligence.interests",
+  "intelligence.search",
+  "intelligence.insights",
+  "intelligence.conversions",
 ] as const;
 export type DialogueIntent = (typeof dialogueIntents)[number];
 export type Metric = "traffic" | "sessions" | "views" | "users" | "engagement";

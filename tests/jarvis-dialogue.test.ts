@@ -126,6 +126,21 @@ for (const [name, steps] of Object.entries(scenarios))
     assert.equal(actor.getSnapshot().context.revision, steps.length);
     actor.stop();
   });
+test("inteligência reconhece os cinco atalhos contextuais", () => {
+  const cases: Array<[string, DialogueIntent]> = [
+    ["visão geral da Inteligência", "intelligence.overview"],
+    ["conteúdo e interesses", "intelligence.interests"],
+    ["busca orgânica", "intelligence.search"],
+    ["insights editoriais", "intelligence.insights"],
+    ["conversão", "intelligence.conversions"],
+  ];
+  for (const [text, intent] of cases) {
+    const actor = newDialogue("test");
+    actor.send({ type: "MESSAGE", text, area: "for-you", clock, tone: "discreto" });
+    assert.equal(actor.getSnapshot().context.intent, intent, text);
+    actor.stop();
+  }
+});
 test("calendar periods distinguish rolling days, civil weeks, Fortaleza midnight and previous windows", () => {
   assert.deepEqual(readPeriod("nessa ultima semana", clock), {
     start: "2026-10-28",

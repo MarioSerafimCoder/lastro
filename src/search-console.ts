@@ -226,6 +226,20 @@ async function exchange(
   return token as { access_token: string; refresh_token?: unknown };
 }
 
+/** Reuses the existing encrypted Search Console connection; never starts OAuth. */
+export async function searchConsoleAccessToken(env: Env): Promise<string> {
+  if (env.SEARCH_CONSOLE_ENABLED !== "true") throw fault("gsc_disabled");
+  const config = requireConfig(env);
+  const connection = await first<Connection>(
+    env.DB,
+    "SELECT generation,property,token_cipher,error FROM search_console_connection WHERE id=1",
+  );
+  if (!connection || connection.error || connection.property !== "sc-domain:marioserafim.com.br")
+    throw fault("gsc_property", 403);
+  const refreshToken = await decrypt(config.key, "refresh", connection.token_cipher);
+  return (await exchange(config, { grant_type: "refresh_token", refresh_token: refreshToken })).access_token;
+}
+
 export function selectProperty(sites: unknown) {
   if (!Array.isArray(sites)) return null;
   const allowed = new Set(
@@ -522,8 +536,8 @@ const empty = (status: SearchOverview["status"]): SearchOverview => ({
   data: null,
 });
 
-export async function scheduledSearchConsole(env: Env) {
-  if (env.SEARCH_CONSOLE_ENABLED !== "true" || !configuration(env)) return;
+export async function scheduledSearchConsole(env: Env): Promise<boolean> {
+  if (env.SEARCH_CONSOLE_ENABLED !== "true" || !configuration(env)) return false;
   const now = Date.now();
   // Refresh one report per invocation. The normal refresh acquires the shared
   // lease again so opening Analytics and the cron cannot duplicate the work.
@@ -542,7 +556,11 @@ export async function scheduledSearchConsole(env: Env) {
     now,
     now,
   );
-  if (due) await searchOverview(env, due.days, true);
+  if (due) {
+    await searchOverview(env, due.days, true);
+    return true;
+  }
+  return false;
 }
 
 export async function searchOverview(

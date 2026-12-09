@@ -179,7 +179,7 @@ async function jsonResponse(response: Response) {
   }
   return (await response.json()) as any;
 }
-async function analyticsAccessToken(env: Env): Promise<string> {
+export async function analyticsAccessToken(env: Env): Promise<string> {
   if (
     !env.GOOGLE_OAUTH_CLIENT_ID ||
     !env.GOOGLE_OAUTH_CLIENT_SECRET ||

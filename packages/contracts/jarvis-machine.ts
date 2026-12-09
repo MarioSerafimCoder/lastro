@@ -30,6 +30,11 @@ export const dialogueLabels: Record<DialogueIntent, string> = {
   priorities: "prioridades do ecossistema",
   "health.overview": "saúde do ecossistema",
   "search.organic": "desempenho da pesquisa orgânica",
+  "intelligence.overview": "visão geral da Inteligência",
+  "intelligence.interests": "conteúdo e interesses observados",
+  "intelligence.search": "busca orgânica da Inteligência",
+  "intelligence.insights": "insights editoriais observados",
+  "intelligence.conversions": "eventos comerciais observados",
 };
 const initial = (id: string): DialogueContext => ({
   version: 1,
@@ -251,14 +256,18 @@ function interpret(c: DialogueContext, event: Message): DialogueContext {
       );
     const days = Number(organicDays ?? 28);
     const end = shiftDay(localDay(event.clock, "America/Los_Angeles"), -2);
+    const intent: DialogueIntent =
+      /\binteligencia\b/.test(text) || /^(busca organica|pesquisa organica)$/.test(text)
+        ? "intelligence.search"
+        : c.intent ?? "search.organic";
     return prepare(
       {
         ...next,
-        intent: "search.organic",
+        intent,
         topic: "search",
         pending: null,
         previous:
-          c.intent && c.intent !== "search.organic" ? slots(c) : c.previous,
+          c.intent && c.intent !== intent ? slots(c) : c.previous,
       },
       windowOf(
         shiftDay(end, -days),
@@ -274,6 +283,16 @@ function interpret(c: DialogueContext, event: Message): DialogueContext {
     )
   )
     explicit = "health.overview";
+  else if (/\b(o que mudou|insights? editoriais?|recomendacoes? editoriais?|o que escrever|pautas?)\b/.test(text))
+    explicit = "intelligence.insights";
+  else if (/\b(conversao|eventos comerciais?|leads confirmados|generate lead)\b/.test(text))
+    explicit = "intelligence.conversions";
+  else if (/\b(conteudo e interesses|interesse editorial|temas mais vistos|termometro tematico)\b/.test(text))
+    explicit = "intelligence.interests";
+  else if (/\b(inteligencia|painel de inteligencia)\b/.test(text))
+    explicit = "intelligence.overview";
+  else if (/\b(busca organica|pesquisa organica|search console|cliques organicos)\b/.test(text))
+    explicit = "intelligence.search";
   else if (
     /\b(importante|prioridades|prioridade|merece (?:minha )?atencao)\b/.test(
       text,

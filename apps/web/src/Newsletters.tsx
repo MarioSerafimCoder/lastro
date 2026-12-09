@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { commercialApi } from "./Opportunities";
+import { commercialApi } from "./commercial-api";
 import type { AnalyticsOverview } from "../../../packages/contracts/analytics";
 type Summary = {
   analytics: AnalyticsOverview;

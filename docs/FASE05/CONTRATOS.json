@@ -1,0 +1,3875 @@
+{
+  "schemaVersion": "lastro-intelligence-spec-1.0",
+  "status": "specification_only",
+  "date": "2026-12-08",
+  "language": "pt-BR",
+  "authority": {
+    "handoff": "docs/FASE05/HANDOFF-FASE05.md",
+    "costPolicy": "ZERO_COST_POLICY.md",
+    "additionalCostBRL": 0,
+    "implementationAuthorizedInThisRun": false,
+    "productionChanges": false
+  },
+  "availability": {
+    "available": "Disponível",
+    "extension": "Disponível com ampliação da integração",
+    "instrumentation": "Dependente de instrumentação",
+    "conditioned": "Indisponível ou condicionado"
+  },
+  "sources": {
+    "ga4": {
+      "propertyId": "560757639",
+      "measurementIdObservedInPortfolioCode": "G-6TFWKHN6CG",
+      "numericStreamId": null,
+      "streamExclusiveToPortfolio": null,
+      "observedTimeZone": "America/Rio_Branco",
+      "timeZoneAuthority": "metadata.timeZone de cada runReport; UI observada em 2026-12-08",
+      "scope": "https://www.googleapis.com/auth/analytics.readonly",
+      "code": "src/analytics.ts",
+      "legacyCache": [
+        "analytics-v2-7",
+        "analytics-v2-30"
+      ],
+      "legacyLimitations": [
+        "totais sem hostname",
+        "ranking pagePath exclui serviços e projetos",
+        "top 100",
+        "7/30 dias",
+        "sem eventos comerciais",
+        "não reutilizar como evidência normalizada"
+      ]
+    },
+    "gsc": {
+      "property": "sc-domain:marioserafim.com.br",
+      "confirmedBy": "UI autenticada Lastro /analytics em 2026-12-08",
+      "timeZone": "America/Los_Angeles",
+      "scope": "https://www.googleapis.com/auth/webmasters.readonly",
+      "code": "src/search-console.ts",
+      "legacyCache": [
+        "gsc-7",
+        "gsc-28",
+        "gsc-90"
+      ],
+      "legacyLimitations": [
+        "propriedade inclui subdomínios",
+        "query e page separados",
+        "top 100",
+        "queries parcialmente omitidas por privacidade",
+        "por propriedade não comparável ao novo byPage"
+      ]
+    },
+    "studio": {
+      "version": "editorial-1.0",
+      "knowledgeVersion": "fase04-2026-12-08",
+      "contextPath": "/integration/v1/editorial-memory?context=4",
+      "catalogueVersion": "ecosystem-1.0",
+      "cataloguePath": "/integration/v1/catalogue",
+      "sourceOfTruth": "Studio src/editorial-context.ts + EditorialDecision + metadados editoriais; Fase04 commit 8d93dcc",
+      "newProjectionVersion": "studio-intelligence-1.0",
+      "projectionReadOnly": true
+    },
+    "publicCatalog": {
+      "origin": "https://marioserafim.com.br",
+      "sitemap": "https://marioserafim.com.br/sitemap.xml",
+      "articles": "../portfolio-oficial/src/content/journal-generated.json",
+      "services": "../portfolio-oficial/src/content/commercial-services.ts",
+      "projects": "../portfolio-oficial/src/content/projects.ts",
+      "strategyDataset": "../PLANO-SEO-FASE2-2026-12-07/outputs/fase2/ESTRATEGIA-SEO.json",
+      "curatedKeywordCount": 32,
+      "liveHttpCheck": "403; não contornado",
+      "lastPriorValidation": "2026-12-07: production-seo.json; 28 URLs e 5 artigos PT, não inventário atual garantido"
+    },
+    "production": {
+      "declaredConfig": "wrangler.production.jsonc",
+      "effectiveConfigVerified": false,
+      "reason": "Wrangler sem autenticação; UI comprova disponibilidade de snapshots, não deploy/bindings/plano",
+      "accountQuotaVerified": false,
+      "optionalExecutionAllowed": false
+    }
+  },
+  "states": {
+    "available": "Resposta válida, valor conhecido; cobertura e freshness em campos independentes.",
+    "confirmed_zero": "Resposta válida e completa para a célula/total, evento instrumentado e janela observável; zero explícito ou ausência que a semântica da fonte permite tratar como zero. Não aplicar a query omitida no GSC.",
+    "pending": "Nenhum snapshot produzido ainda; null.",
+    "unavailable": "Fonte/conexão não disponível; null ou último snapshot stale.",
+    "delayed": "Janela ainda não processada ou sem interseção com dias finalizados; null.",
+    "error": "Falha validada, schema inválido, credencial expirada; errorCode sanitizado e snapshot anterior marcado stale.",
+    "privacy": "Linha/medida suprimida, thresholding ou sanitização; null para valor suprimido, nunca zero.",
+    "insufficient": "Valor descritivo pode existir, mas não atende evidência mínima; nenhum insight de tendência.",
+    "quota_blocked": "Reserva/plano/franquia ausente, esgotada ou desatualizada; nenhuma chamada upstream.",
+    "conditioned": "Recurso tecnicamente impedido por condição identificada; ex.: Realtime sem fluxo exclusivo."
+  },
+  "normalization": {
+    "version": "canonical-1",
+    "allowedHostnames": [
+      "marioserafim.com.br"
+    ],
+    "wwwAliasEnabled": false,
+    "excluded": "Todo hostname diferente, inclusive Clube dos Gamers, lastro, studio, crm; staging/local/IP.",
+    "pageKey": "https://marioserafim.com.br + canonicalPath; locale e contentId separados",
+    "urlSteps": [
+      "Parse URL com base confiável para pagePath GA4; não aceitar credenciais, porta, protocolo fora de HTTPS, host não permitido ou fragmento como identidade.",
+      "Eliminar fragmento e parâmetros de tracking conhecidos (utm_*, gclid, fbclid, msclkid); nunca persistir query string bruta. Parâmetros desconhecidos só podem ser descartados quando canonical/alias verificado prova a mesma página; caso contrário unresolved.",
+      "Lowercase somente scheme/hostname. Preservar case do path; normalizar percent-encoding somente caracteres não reservados; não decodificar %2F/%5C nem dupla codificação. Rejeitar dot segments, barras invertidas e caminho inválido antes de classificar.",
+      "Resolver aliases apenas por catálogo e redirect 301/308 comprovado, até 3 hops no mesmo host, proteção SSRF, sem cookies e sem caminhos privados. 302/307 não criam alias persistente.",
+      "Remover slash final apenas por alias/canonical verificado, exceto raiz. Não assumir /pt, /en ou tradução como alias. Canonical externo vira excluded.",
+      "Manter URLs PT e EN como pageKeys distintos; contentId pode agrupar traduções apenas com metadado explícito. Somar somente medidas aditivas para o grupo; usuários requerem consulta direta do conjunto."
+    ],
+    "scopes": {
+      "all": {
+        "label": "Todo o site",
+        "predicate": "hostName EXACT marioserafim.com.br e exclusão explícita de rotas privadas; cobertura de páginas desconhecidas declarada"
+      },
+      "portfolio": {
+        "label": "Portfólio",
+        "predicate": "conjunto exato de páginas públicas institucionais do catálogo, excluindo blog, services e projects"
+      },
+      "blog": {
+        "label": "Blog",
+        "pathPattern": "^/(en/)?blog(?:/|$)",
+        "articlesOnlyForRanking": true
+      },
+      "services": {
+        "label": "Serviços",
+        "paths": [
+          "/servicos/identidade-visual",
+          "/servicos/design-editorial"
+        ],
+        "otherPaths": "Só incluir depois de publicação real confirmada no catálogo"
+      },
+      "projects": {
+        "label": "Projetos",
+        "pathPattern": "^/(projetos|en/projects)(?:/|$)"
+      },
+      "unknown": "Páginas do host sem classificação aparecem como não classificadas em all; não deduzir tema/serviço a partir de slug."
+    },
+    "denominatorRules": [
+      "Scopes de audiência/sessões não são partições de pessoas; não somar.",
+      "Rankings de artigo excluem índices /blog, categorias, drafts, demos, páginas futuras e URLs sem publicação confirmada.",
+      "Normalização por idade requer janela observada inteira e publishedAt válido na timezone da métrica."
+    ]
+  },
+  "periods": {
+    "operationalTimeZone": "America/Fortaleza",
+    "presets": [
+      "today",
+      "yesterday",
+      "7d",
+      "28d",
+      "90d",
+      "custom"
+    ],
+    "default": "28d",
+    "maxDays": 90,
+    "dateFormat": "YYYY-MM-DD",
+    "inclusive": true,
+    "ga4": "Presets relativos à timezone real da propriedade; hoje parcial; ontem provisório; regras usam fim <= D-3 e nenhum flag de limitação. Usuários de períodos consultados diretamente.",
+    "gsc": "Presets relativos a America/Los_Angeles; effectiveEnd=min(requestedEnd,D-3); effectiveStart=requestedStart; se end<start, delayed. previous imediatamente anterior com mesma duração efetiva.",
+    "previous": "[start-N,start-1], N=end-start+1; nenhum delta percentual quando previous=0",
+    "crossSource": "Datas civis intersectadas, com timezone de cada fonte. Rótulo approximate_calendar_alignment. Proibido tratar como instantes idênticos ou taxa combinada.",
+    "incremental": "Revalidar últimos 7 dias GA4 e GSC para correções; checkpoint por fonte/job. Snapshots totais deduplicados de janelas móveis são substituídos, nunca acumulados a partir de dias. Dados mais antigos em blocos imutáveis podem compor apenas séries aditivas, com filtros/versão idênticos. Custom e períodos 7/90 são sob demanda, não todas combinações em cron.",
+    "partialComparisons": "Hoje/ontem podem exibir valores, mas sem tendência/alerta; não comparar hoje parcial com dia completo como desempenho."
+  },
+  "filterMatrix": [
+    {
+      "id": "scope",
+      "ga4": "pagePath filter; scope all host apenas e exclusões",
+      "gsc": "page regex/exact do catálogo + host",
+      "realtime": "não; sempre site completo"
+    },
+    {
+      "id": "sourceMedium",
+      "ga4": "sessionSourceMedium EXACT; max 160 chars sem PII",
+      "gsc": null,
+      "realtime": null
+    },
+    {
+      "id": "channel",
+      "ga4": "sessionDefaultChannelGroup EXACT",
+      "gsc": null,
+      "realtime": null
+    },
+    {
+      "id": "device",
+      "ga4": "deviceCategory em desktop,mobile,tablet",
+      "gsc": "device em DESKTOP,MOBILE,TABLET",
+      "realtime": "deviceCategory; opcional separado"
+    },
+    {
+      "id": "country",
+      "ga4": "countryId ISO alpha-2",
+      "gsc": "country ISO alpha-3 usando tabela versionada ISO; BR->BRA, US->USA",
+      "realtime": "countryId alpha-2; separado"
+    },
+    {
+      "id": "city",
+      "ga4": "cityId junto countryId; lookup city/cityId",
+      "gsc": null,
+      "realtime": "cityId; separado, sem cruzamento"
+    },
+    {
+      "id": "contentLanguage",
+      "ga4": "conjunto pagePath do catálogo PT/EN; não languageCode",
+      "gsc": "page do catálogo PT/EN",
+      "realtime": null
+    },
+    {
+      "id": "browserLanguage",
+      "ga4": "languageCode; idioma do navegador, não do texto",
+      "gsc": null,
+      "realtime": null
+    }
+  ],
+  "filterBehavior": "Sem filtro silenciosamente ignorado. Envelopes retornam appliedFilters/unsupportedFilters. Se filtros GA4-only estiverem ativos, GSC permanece com rótulo próprio e cross-source insights são desabilitados. Valores não reconhecidos/combinações acima do limite retornam 422.",
+  "metrics": [
+    {
+      "id": "active_users",
+      "source": "ga4",
+      "api": "activeUsers",
+      "unit": "users",
+      "grain": "período x filtro; date apenas na série",
+      "formula": "activeUsers",
+      "denominator": null,
+      "aggregation": "non_additive",
+      "availability": "available",
+      "queryIds": [
+        "ga_overview",
+        "ga_daily"
+      ],
+      "limitation": "Disponível refere-se à métrica legada; filtros/novas janelas exigem ampliação. Totais do novo universo devem ser consultados diretamente; usuários são estimativas do GA4."
+    },
+    {
+      "id": "total_users",
+      "source": "ga4",
+      "api": "totalUsers",
+      "unit": "users",
+      "grain": "período x filtro; date apenas na série",
+      "formula": "totalUsers",
+      "denominator": null,
+      "aggregation": "non_additive",
+      "availability": "extension",
+      "queryIds": [
+        "ga_overview",
+        "ga_daily"
+      ],
+      "limitation": "Disponível refere-se à métrica legada; filtros/novas janelas exigem ampliação. Totais do novo universo devem ser consultados diretamente; usuários são estimativas do GA4."
+    },
+    {
+      "id": "new_users",
+      "source": "ga4",
+      "api": "newUsers",
+      "unit": "users",
+      "grain": "período x filtro; date apenas na série",
+      "formula": "newUsers",
+      "denominator": null,
+      "aggregation": "non_additive",
+      "availability": "extension",
+      "queryIds": [
+        "ga_overview",
+        "ga_daily"
+      ],
+      "limitation": "Disponível refere-se à métrica legada; filtros/novas janelas exigem ampliação. Totais do novo universo devem ser consultados diretamente; usuários são estimativas do GA4."
+    },
+    {
+      "id": "sessions",
+      "source": "ga4",
+      "api": "sessions",
+      "unit": "sessions",
+      "grain": "período x filtro; date apenas na série",
+      "formula": "sessions",
+      "denominator": null,
+      "aggregation": "non_additive_across_pages_or_scopes",
+      "availability": "available",
+      "queryIds": [
+        "ga_overview",
+        "ga_daily"
+      ],
+      "limitation": "Disponível refere-se à métrica legada; filtros/novas janelas exigem ampliação. Totais do novo universo devem ser consultados diretamente; usuários são estimativas do GA4."
+    },
+    {
+      "id": "views",
+      "source": "ga4",
+      "api": "screenPageViews",
+      "unit": "views",
+      "grain": "período x filtro; date apenas na série",
+      "formula": "screenPageViews",
+      "denominator": null,
+      "aggregation": "additive_disjoint_event_buckets",
+      "availability": "available",
+      "queryIds": [
+        "ga_overview",
+        "ga_daily"
+      ],
+      "limitation": "Disponível refere-se à métrica legada; filtros/novas janelas exigem ampliação. Totais do novo universo devem ser consultados diretamente; usuários são estimativas do GA4."
+    },
+    {
+      "id": "engaged_sessions",
+      "source": "ga4",
+      "api": "engagedSessions",
+      "unit": "sessions",
+      "grain": "período x filtro; date apenas na série",
+      "formula": "engagedSessions",
+      "denominator": null,
+      "aggregation": "non_additive_across_pages_or_scopes",
+      "availability": "extension",
+      "queryIds": [
+        "ga_overview",
+        "ga_daily"
+      ],
+      "limitation": "Disponível refere-se à métrica legada; filtros/novas janelas exigem ampliação. Totais do novo universo devem ser consultados diretamente; usuários são estimativas do GA4."
+    },
+    {
+      "id": "engagement_seconds",
+      "source": "ga4",
+      "api": "userEngagementDuration",
+      "unit": "seconds",
+      "grain": "período x filtro; date apenas na série",
+      "formula": "userEngagementDuration",
+      "denominator": null,
+      "aggregation": "additive_disjoint_event_buckets",
+      "availability": "available",
+      "queryIds": [
+        "ga_overview",
+        "ga_daily"
+      ],
+      "limitation": "Disponível refere-se à métrica legada; filtros/novas janelas exigem ampliação. Totais do novo universo devem ser consultados diretamente; usuários são estimativas do GA4."
+    },
+    {
+      "id": "returning_users",
+      "source": "ga4",
+      "api": "totalUsers",
+      "unit": "users",
+      "grain": "período x filtro newVsReturning=returning",
+      "formula": "totalUsers no relatório filtrado",
+      "denominator": null,
+      "aggregation": "non_additive",
+      "availability": "extension",
+      "queryIds": [
+        "ga_returning"
+      ],
+      "limitation": "Não é totalUsers-newUsers; novos e recorrentes podem sobrepor no período."
+    },
+    {
+      "id": "engagement_rate",
+      "source": "ga4",
+      "api": "engagementRate",
+      "unit": "ratio",
+      "grain": "período x filtro",
+      "formula": "engagedSessions/sessions",
+      "denominator": "sessions",
+      "aggregation": "ratio_of_compatible_totals",
+      "availability": "available",
+      "queryIds": [
+        "ga_overview",
+        "ga_daily",
+        "ga_landing",
+        "ga_acquisition"
+      ],
+      "limitation": "Conferir denominadores de mesmo relatório; sessions=0 => null; apresentação x100."
+    },
+    {
+      "id": "page_engagement_seconds_per_active_user",
+      "source": "derived",
+      "api": null,
+      "unit": "seconds",
+      "grain": "pageKey x período",
+      "formula": "userEngagementDuration/activeUsers",
+      "denominator": "activeUsers da mesma página e filtro",
+      "aggregation": "non_additive",
+      "availability": "extension",
+      "queryIds": [
+        "ga_pages",
+        "ga_article_daily"
+      ],
+      "limitation": "Não é tempo médio de sessão, tempo de leitura ou conclusão do artigo."
+    },
+    {
+      "id": "realtime_active_users",
+      "source": "ga4",
+      "api": "activeUsers",
+      "unit": "users",
+      "grain": "últimos 30 minutos do stream comprovado",
+      "formula": "activeUsers sem dimensões",
+      "denominator": null,
+      "aggregation": "non_additive",
+      "availability": "conditioned",
+      "queryIds": [
+        "ga_realtime"
+      ],
+      "limitation": "Sem filtro hostName/pagePath suportado; stream numérico e exclusividade pendentes."
+    },
+    {
+      "id": "search_clicks",
+      "source": "gsc",
+      "api": "clicks",
+      "unit": "clicks",
+      "grain": "byPage x período x filtros",
+      "formula": "clicks",
+      "denominator": null,
+      "aggregation": "additive_disjoint_same_aggregation",
+      "availability": "available",
+      "queryIds": [
+        "gsc_total",
+        "gsc_daily",
+        "gsc_pages",
+        "gsc_queries",
+        "gsc_query_page"
+      ],
+      "limitation": "Consultas são parciais. Não somar diferentes agrupamentos ou comparar byProperty com byPage. CTR/posição null quando impressions=0."
+    },
+    {
+      "id": "search_impressions",
+      "source": "gsc",
+      "api": "impressions",
+      "unit": "impressions",
+      "grain": "byPage x período x filtros",
+      "formula": "impressions",
+      "denominator": null,
+      "aggregation": "additive_disjoint_same_aggregation",
+      "availability": "available",
+      "queryIds": [
+        "gsc_total",
+        "gsc_daily",
+        "gsc_pages",
+        "gsc_queries",
+        "gsc_query_page"
+      ],
+      "limitation": "Consultas são parciais. Não somar diferentes agrupamentos ou comparar byProperty com byPage. CTR/posição null quando impressions=0."
+    },
+    {
+      "id": "search_ctr",
+      "source": "gsc",
+      "api": "ctr",
+      "unit": "ratio",
+      "grain": "byPage x período x filtros",
+      "formula": "clicks/impressions",
+      "denominator": "impressions",
+      "aggregation": "ratio_of_compatible_totals",
+      "availability": "available",
+      "queryIds": [
+        "gsc_total",
+        "gsc_daily",
+        "gsc_pages",
+        "gsc_queries",
+        "gsc_query_page"
+      ],
+      "limitation": "Consultas são parciais. Não somar diferentes agrupamentos ou comparar byProperty com byPage. CTR/posição null quando impressions=0."
+    },
+    {
+      "id": "search_position",
+      "source": "gsc",
+      "api": "position",
+      "unit": "position",
+      "grain": "byPage x período x filtros",
+      "formula": "position retornada; reagrupamento somente SUM(position*impressions)/SUM(impressions)",
+      "denominator": "impressions",
+      "aggregation": "weighted_mean",
+      "availability": "available",
+      "queryIds": [
+        "gsc_total",
+        "gsc_daily",
+        "gsc_pages",
+        "gsc_queries",
+        "gsc_query_page"
+      ],
+      "limitation": "Consultas são parciais. Não somar diferentes agrupamentos ou comparar byProperty com byPage. CTR/posição null quando impressions=0."
+    },
+    {
+      "id": "article_count",
+      "source": "studio",
+      "api": null,
+      "unit": "articles",
+      "grain": "tema/cluster x janela",
+      "formula": "COUNT(DISTINCT contentId publicado na coorte)",
+      "denominator": null,
+      "aggregation": "additive_exclusive_primary_classification",
+      "availability": "extension",
+      "queryIds": [],
+      "limitation": "Traduções são tratadas por pageKey para exposição; contagem editorial distingue contentId e variantes."
+    },
+    {
+      "id": "article_days",
+      "source": "derived",
+      "api": null,
+      "unit": "article-days",
+      "grain": "tema x janela observável",
+      "formula": "SUM(max(0,end-max(start,publishDay)+1)) para cada pageKey elegível",
+      "denominator": "dias completos observados",
+      "aggregation": "additive_exclusive_primary_classification",
+      "availability": "extension",
+      "queryIds": [],
+      "limitation": "publishedAt e cobertura completos obrigatórios; inclui artigos sem acesso, não dias sem observação."
+    },
+    {
+      "id": "views_per_article_day",
+      "source": "derived",
+      "api": null,
+      "unit": "views/article-day",
+      "grain": "tema x período x coorte",
+      "formula": "SUM(views)/SUM(article_days)",
+      "denominator": "article_days",
+      "aggregation": "ratio_of_compatible_totals",
+      "availability": "extension",
+      "queryIds": [
+        "ga_pages"
+      ],
+      "limitation": "Ao menos 3 artigos, 42 artigo-dias e 30 views para interpretação; não representa demanda causal."
+    },
+    {
+      "id": "absolute_change",
+      "source": "derived",
+      "api": null,
+      "unit": "same_as_base",
+      "grain": "indicador x períodos comparáveis",
+      "formula": "current-previous",
+      "denominator": null,
+      "aggregation": "non_additive",
+      "availability": "extension",
+      "queryIds": [],
+      "limitation": "Requer janelas/versões/filtros compatíveis."
+    },
+    {
+      "id": "relative_change",
+      "source": "derived",
+      "api": null,
+      "unit": "ratio",
+      "grain": "indicador x períodos comparáveis",
+      "formula": "(current-previous)/previous",
+      "denominator": "previous > 0",
+      "aggregation": "non_additive",
+      "availability": "extension",
+      "queryIds": [],
+      "limitation": "previous=0 => null e rótulo base zero, nunca infinito; CTR/engajamento comparar também pontos percentuais."
+    },
+    {
+      "id": "commercial_event_count",
+      "source": "ga4",
+      "api": "eventCount",
+      "unit": "events",
+      "grain": "eventName x período x filtro",
+      "formula": "eventCount",
+      "denominator": null,
+      "aggregation": "additive_disjoint_events_not_people",
+      "availability": "extension",
+      "queryIds": [
+        "ga_events",
+        "ga_event_daily"
+      ],
+      "limitation": "Seis eventos separados; existência no código não confirma recebimento na propriedade. Sem taxa de vendas nem soma de etapas."
+    }
+  ],
+  "queries": [
+    {
+      "id": "ga_overview",
+      "source": "ga4",
+      "template": "ga4Core",
+      "dimensions": [],
+      "metrics": [
+        "activeUsers",
+        "totalUsers",
+        "newUsers",
+        "sessions",
+        "engagedSessions",
+        "screenPageViews",
+        "engagementRate",
+        "userEngagementDuration"
+      ],
+      "limit": 1,
+      "note": "Totais diretos da janela; o limite 1 é intencional."
+    },
+    {
+      "id": "ga_daily",
+      "source": "ga4",
+      "template": "ga4Core",
+      "dimensions": [
+        "date"
+      ],
+      "metrics": [
+        "activeUsers",
+        "totalUsers",
+        "newUsers",
+        "sessions",
+        "engagedSessions",
+        "screenPageViews",
+        "engagementRate",
+        "userEngagementDuration"
+      ],
+      "limit": 250,
+      "note": "Série diária; não somar usuários para reconstruir total."
+    },
+    {
+      "id": "ga_returning",
+      "source": "ga4",
+      "template": "ga4Core",
+      "dimensions": [],
+      "metrics": [
+        "totalUsers"
+      ],
+      "limit": 1,
+      "note": "Adicionar AND newVsReturning EXACT returning; usuários com sessão de retorno.",
+      "additionalFilters": [
+        {
+          "filter": {
+            "fieldName": "newVsReturning",
+            "stringFilter": {
+              "matchType": "EXACT",
+              "value": "returning"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga_pages",
+      "source": "ga4",
+      "template": "ga4Core",
+      "dimensions": [
+        "hostName",
+        "pagePath"
+      ],
+      "metrics": [
+        "screenPageViews",
+        "activeUsers",
+        "userEngagementDuration"
+      ],
+      "limit": 250,
+      "note": "Ranking completo limitado ao catálogo; sessões por pagePath não são atribuídas à página de entrada. Coorte agregada só soma views e duração."
+    },
+    {
+      "id": "ga_article_daily",
+      "source": "ga4",
+      "template": "ga4Core",
+      "dimensions": [
+        "date"
+      ],
+      "metrics": [
+        "screenPageViews",
+        "activeUsers",
+        "userEngagementDuration"
+      ],
+      "limit": 250,
+      "note": "Adicionar filtro EXACT pagePath do artigo + host; detalhe sob demanda.",
+      "additionalFilters": [
+        {
+          "filter": {
+            "fieldName": "pagePath",
+            "stringFilter": {
+              "matchType": "EXACT",
+              "value": "$catalogueCanonicalPath",
+              "caseSensitive": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga_landing",
+      "source": "ga4",
+      "template": "ga4Core",
+      "dimensions": [
+        "landingPage"
+      ],
+      "metrics": [
+        "sessions",
+        "engagedSessions",
+        "engagementRate"
+      ],
+      "limit": 250,
+      "note": "Página da primeira visualização da sessão; nunca usar pagePath como landingPage."
+    },
+    {
+      "id": "ga_acquisition",
+      "source": "ga4",
+      "template": "ga4Core",
+      "dimensions": [
+        "sessionSourceMedium",
+        "sessionDefaultChannelGroup"
+      ],
+      "metrics": [
+        "sessions",
+        "engagedSessions",
+        "engagementRate",
+        "activeUsers"
+      ],
+      "limit": 250,
+      "note": "Atribuição de sessão, não aquisição firstUserSource."
+    },
+    {
+      "id": "ga_country",
+      "source": "ga4",
+      "template": "ga4Core",
+      "dimensions": [
+        "countryId",
+        "country"
+      ],
+      "metrics": [
+        "activeUsers",
+        "sessions",
+        "screenPageViews"
+      ],
+      "limit": 250,
+      "note": "País agregado; não expor IP."
+    },
+    {
+      "id": "ga_city",
+      "source": "ga4",
+      "template": "ga4Core",
+      "dimensions": [
+        "countryId",
+        "cityId",
+        "city"
+      ],
+      "metrics": [
+        "activeUsers",
+        "sessions"
+      ],
+      "limit": 250,
+      "note": "Suprimir grupos com activeUsers<5 antes de mostrar localidade; não inferir endereço ou empresa."
+    },
+    {
+      "id": "ga_device",
+      "source": "ga4",
+      "template": "ga4Core",
+      "dimensions": [
+        "deviceCategory"
+      ],
+      "metrics": [
+        "activeUsers",
+        "sessions",
+        "screenPageViews"
+      ],
+      "limit": 250,
+      "note": "Dispositivos agregados."
+    },
+    {
+      "id": "ga_browser_language",
+      "source": "ga4",
+      "template": "ga4Core",
+      "dimensions": [
+        "languageCode"
+      ],
+      "metrics": [
+        "activeUsers",
+        "sessions"
+      ],
+      "limit": 250,
+      "note": "Idioma configurado no navegador, sem correspondência automática à língua do conteúdo."
+    },
+    {
+      "id": "ga_events",
+      "source": "ga4",
+      "template": "ga4Core",
+      "dimensions": [
+        "eventName"
+      ],
+      "metrics": [
+        "eventCount"
+      ],
+      "limit": 250,
+      "note": "Adicionar inListFilter dos seis nomes; absence só vira zero se capacidade e janela forem verificadas.",
+      "additionalFilters": [
+        {
+          "filter": {
+            "fieldName": "eventName",
+            "inListFilter": {
+              "values": [
+                "service_view",
+                "contact_click",
+                "whatsapp_click",
+                "form_start",
+                "generate_lead",
+                "blog_to_service"
+              ],
+              "caseSensitive": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga_event_daily",
+      "source": "ga4",
+      "template": "ga4Core",
+      "dimensions": [
+        "date",
+        "eventName"
+      ],
+      "metrics": [
+        "eventCount"
+      ],
+      "limit": 250,
+      "note": "Seis eventos; 90 dias pode exceder 500 linhas: limitar janela a blocos <=28 dias e marcar job parcial até juntar todos.",
+      "additionalFilters": [
+        {
+          "filter": {
+            "fieldName": "eventName",
+            "inListFilter": {
+              "values": [
+                "service_view",
+                "contact_click",
+                "whatsapp_click",
+                "form_start",
+                "generate_lead",
+                "blog_to_service"
+              ],
+              "caseSensitive": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga_event_service",
+      "source": "ga4",
+      "template": "ga4Core",
+      "dimensions": [
+        "eventName",
+        "customEvent:service"
+      ],
+      "metrics": [
+        "eventCount"
+      ],
+      "limit": 250,
+      "note": "Condicionado a dimensão customEvent:service registrada. Apenas service_view e blog_to_service; nenhum registro novo criado nesta fase.",
+      "availability": "conditioned",
+      "additionalFilters": [
+        {
+          "filter": {
+            "fieldName": "eventName",
+            "inListFilter": {
+              "values": [
+                "service_view",
+                "blog_to_service"
+              ],
+              "caseSensitive": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ga_stream_audit",
+      "source": "ga4",
+      "template": "ga4Core",
+      "dimensions": [
+        "streamId",
+        "hostName"
+      ],
+      "metrics": [
+        "eventCount"
+      ],
+      "limit": 250,
+      "note": "Leitura de verificação <=28 dias, não dashboard. Ausência de outro host não prova exclusividade futura; exigir também configuração e inventário dos sites que usam o measurement ID."
+    },
+    {
+      "id": "ga_metadata",
+      "source": "ga4",
+      "method": "GET",
+      "url": "https://analyticsdata.googleapis.com/v1beta/properties/560757639/metadata",
+      "request": null,
+      "ttlHours": 168,
+      "note": "Inspecionar dimensões customizadas registradas; não inventar service/page/form_id reportáveis.",
+      "references": [
+        "ga4_schema"
+      ]
+    },
+    {
+      "id": "ga_compatibility",
+      "source": "ga4",
+      "method": "POST",
+      "url": "https://analyticsdata.googleapis.com/v1beta/properties/560757639:checkCompatibility",
+      "request": {
+        "dimensions": "$query.dimensions",
+        "metrics": "$query.metrics",
+        "dimensionFilter": "$query.dimensionFilter"
+      },
+      "note": "Falhar fechado se qualquer item não COMPATIBLE; sem compatibilityFilter que esconda incompatíveis.",
+      "references": [
+        "ga4_compatibility"
+      ]
+    },
+    {
+      "id": "ga_realtime",
+      "source": "ga4_realtime",
+      "method": "POST",
+      "url": "https://analyticsdata.googleapis.com/v1beta/properties/560757639:runRealtimeReport",
+      "request": {
+        "metrics": [
+          {
+            "name": "activeUsers"
+          }
+        ],
+        "dimensions": [],
+        "minuteRanges": [
+          {
+            "name": "last30",
+            "startMinutesAgo": 29,
+            "endMinutesAgo": 0
+          }
+        ],
+        "dimensionFilter": {
+          "filter": {
+            "fieldName": "streamId",
+            "stringFilter": {
+              "matchType": "EXACT",
+              "value": "$verifiedNumericStreamId"
+            }
+          }
+        },
+        "returnPropertyQuota": true
+      },
+      "availability": "conditioned",
+      "note": "Sem stream verificado NÃO enviar. Sem hostname/pagePath. Não somar buckets de minutesAgo. Filtros independentes countryId/deviceCategory/cityId apenas se explicitamente selecionados para Realtime.",
+      "references": [
+        "ga4_realtime",
+        "ga4_realtime_method"
+      ]
+    },
+    {
+      "id": "gsc_total",
+      "source": "gsc",
+      "template": "gsc",
+      "dimensions": [],
+      "rowLimit": 1,
+      "note": "Total byPage direto atual e anterior; não somar top queries.",
+      "references": [
+        "gsc_query",
+        "gsc_quotas"
+      ]
+    },
+    {
+      "id": "gsc_daily",
+      "source": "gsc",
+      "template": "gsc",
+      "dimensions": [
+        "date"
+      ],
+      "rowLimit": 250,
+      "note": "Dias ausentes permanecem unknown até comprovação de cobertura; não interpolar posição zero.",
+      "references": [
+        "gsc_query",
+        "gsc_quotas"
+      ]
+    },
+    {
+      "id": "gsc_pages",
+      "source": "gsc",
+      "template": "gsc",
+      "dimensions": [
+        "page"
+      ],
+      "rowLimit": 250,
+      "note": "Ranking de URLs canônicas; manter responseAggregationType.",
+      "references": [
+        "gsc_query",
+        "gsc_quotas"
+      ]
+    },
+    {
+      "id": "gsc_queries",
+      "source": "gsc",
+      "template": "gsc",
+      "dimensions": [
+        "query"
+      ],
+      "rowLimit": 250,
+      "note": "Consultas retornadas no período atual e anterior, universo sempre parcial.",
+      "references": [
+        "gsc_query",
+        "gsc_quotas"
+      ]
+    },
+    {
+      "id": "gsc_query_page",
+      "source": "gsc",
+      "template": "gsc",
+      "dimensions": [
+        "query",
+        "page"
+      ],
+      "rowLimit": 250,
+      "note": "Única relação válida consulta-URL; detalhe on-demand com filtro page EXACT ou query EXACT e limite curto.",
+      "references": [
+        "gsc_query",
+        "gsc_quotas"
+      ],
+      "requiredDetailFilter": "page equals URL canônica do catálogo OU query corresponde a texto sanitizado selecionado. Nenhum parâmetro de URL livre."
+    },
+    {
+      "id": "gsc_device",
+      "source": "gsc",
+      "template": "gsc",
+      "dimensions": [
+        "device"
+      ],
+      "rowLimit": 250,
+      "note": "Somente detalhes e comparação homogênea.",
+      "references": [
+        "gsc_query",
+        "gsc_quotas"
+      ]
+    },
+    {
+      "id": "gsc_country",
+      "source": "gsc",
+      "template": "gsc",
+      "dimensions": [
+        "country"
+      ],
+      "rowLimit": 250,
+      "note": "ISO alpha-3; não emparelhar valores com GA4 sem tradução.",
+      "references": [
+        "gsc_query",
+        "gsc_quotas"
+      ]
+    },
+    {
+      "id": "gsc_article_daily",
+      "source": "gsc",
+      "template": "gsc",
+      "dimensions": [
+        "date"
+      ],
+      "rowLimit": 250,
+      "note": "AND page EQUALS URL canônica do artigo; histórico no detalhe.",
+      "references": [
+        "gsc_query",
+        "gsc_quotas"
+      ],
+      "additionalFilters": [
+        {
+          "dimension": "page",
+          "operator": "equals",
+          "expression": "$catalogueCanonicalUrl"
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "name": "service_view",
+      "params": [
+        "service",
+        "page_path"
+      ],
+      "code": "../portfolio-oficial/src/components/commercial-analytics.tsx",
+      "trigger": "view da rota /servicos/(identidade-visual|design-editorial), uma por pathname montado",
+      "availability": "extension",
+      "collectionVerified": "local_code_and_intercepted_test_only",
+      "ga4DeliveryVerified": false,
+      "condition": "Contagem existente no código; ingestão GA4 não verificada",
+      "consent": "src/lib/analytics.ts trackEvent exige consentimento analytics; nenhum campo de formulário é transmitido.",
+      "reporting": "eventName/eventCount nativos; customEvent:service/customEvent:page/formId só após metadata/compatibilidade. Parâmetro ausente ou não registrado => conditioned para breakdown, não para contagem."
+    },
+    {
+      "name": "contact_click",
+      "params": [
+        "page_path"
+      ],
+      "code": "../portfolio-oficial/src/components/commercial-analytics.tsx",
+      "trigger": "clique mailto ou /contato, /en/contact, #contato",
+      "availability": "extension",
+      "collectionVerified": "local_code_and_intercepted_test_only",
+      "ga4DeliveryVerified": false,
+      "condition": "Não é contato recebido",
+      "consent": "src/lib/analytics.ts trackEvent exige consentimento analytics; nenhum campo de formulário é transmitido.",
+      "reporting": "eventName/eventCount nativos; customEvent:service/customEvent:page/formId só após metadata/compatibilidade. Parâmetro ausente ou não registrado => conditioned para breakdown, não para contagem."
+    },
+    {
+      "name": "whatsapp_click",
+      "params": [
+        "page"
+      ],
+      "code": "../portfolio-oficial/src/components/whatsapp-link.tsx",
+      "trigger": "clique no link WhatsApp",
+      "availability": "extension",
+      "collectionVerified": "local_code_and_intercepted_test_only",
+      "ga4DeliveryVerified": false,
+      "condition": "Não é mensagem, lead ou contratação",
+      "consent": "src/lib/analytics.ts trackEvent exige consentimento analytics; nenhum campo de formulário é transmitido.",
+      "reporting": "eventName/eventCount nativos; customEvent:service/customEvent:page/formId só após metadata/compatibilidade. Parâmetro ausente ou não registrado => conditioned para breakdown, não para contagem."
+    },
+    {
+      "name": "form_start",
+      "params": [
+        "form_id"
+      ],
+      "code": "../portfolio-oficial/src/components/contact.tsx",
+      "trigger": "primeira interação do formulário, junto evento legado contact_form_start",
+      "availability": "extension",
+      "collectionVerified": "local_code_and_intercepted_test_only",
+      "ga4DeliveryVerified": false,
+      "condition": "Conferir duplicidade potencial com Enhanced Measurement; sem evento novo nesta fase",
+      "consent": "src/lib/analytics.ts trackEvent exige consentimento analytics; nenhum campo de formulário é transmitido.",
+      "reporting": "eventName/eventCount nativos; customEvent:service/customEvent:page/formId só após metadata/compatibilidade. Parâmetro ausente ou não registrado => conditioned para breakdown, não para contagem."
+    },
+    {
+      "name": "generate_lead",
+      "params": [
+        "form_id"
+      ],
+      "code": "../portfolio-oficial/src/lib/lead-receipt.ts",
+      "trigger": "trackConfirmedLead após recibo confiável de sucesso, dedupe sessionStorage/Set",
+      "availability": "extension",
+      "collectionVerified": "local_code_and_intercepted_test_only",
+      "ga4DeliveryVerified": false,
+      "condition": "Recebimento confirmado no fluxo cliente; não equivale a pessoa única, lead qualificado ou venda",
+      "consent": "src/lib/analytics.ts trackEvent exige consentimento analytics; nenhum campo de formulário é transmitido.",
+      "reporting": "eventName/eventCount nativos; customEvent:service/customEvent:page/formId só após metadata/compatibilidade. Parâmetro ausente ou não registrado => conditioned para breakdown, não para contagem."
+    },
+    {
+      "name": "blog_to_service",
+      "params": [
+        "page_path",
+        "service"
+      ],
+      "code": "../portfolio-oficial/src/components/commercial-analytics.tsx",
+      "trigger": "clique de artigo /blog/* ou /en/blog/* para um dos dois serviços PT",
+      "availability": "extension",
+      "collectionVerified": "local_code_and_intercepted_test_only",
+      "ga4DeliveryVerified": false,
+      "condition": "Evento de navegação, não sessão atribuída ao serviço ou conversão de venda",
+      "consent": "src/lib/analytics.ts trackEvent exige consentimento analytics; nenhum campo de formulário é transmitido.",
+      "reporting": "eventName/eventCount nativos; customEvent:service/customEvent:page/formId só após metadata/compatibilidade. Parâmetro ausente ou não registrado => conditioned para breakdown, não para contagem."
+    }
+  ],
+  "relationships": [
+    {
+      "from": "ga_pages",
+      "to": "catalogue",
+      "key": [
+        "canonicalPageKey"
+      ],
+      "cardinality": "many-to-one após validação de alias",
+      "forbidden": "join só por título, slug sem host/idioma ou correspondência aproximada"
+    },
+    {
+      "from": "gsc_pages",
+      "to": "catalogue",
+      "key": [
+        "canonicalPageKey"
+      ],
+      "cardinality": "many-to-one",
+      "forbidden": "canonical externo, draft ou redirect não verificado"
+    },
+    {
+      "from": "gsc_query_page",
+      "to": "strategyKeywords",
+      "key": [
+        "matchKeyword(query,keyword,aliases,intentGroup)"
+      ],
+      "cardinality": "many-to-many com método explícito",
+      "forbidden": "produto cartesiano entre gsc_queries e gsc_pages"
+    },
+    {
+      "from": "ga4",
+      "to": "gsc",
+      "key": [
+        "canonicalPageKey",
+        "effectiveDateIntersection",
+        "comparableFilterSet"
+      ],
+      "cardinality": "aggregate descriptive",
+      "constraints": [
+        "GA4 sessionSource=google e sessionMedium=organic quando usar sessões como contexto orgânico",
+        "GSC type=web/byPage",
+        "timezones mantidas; dias civis não são mesmos instantes",
+        "sem city/sourceMedium/browserLanguage incompatíveis"
+      ],
+      "forbidden": [
+        "clicks/sessions",
+        "leads/search impressions",
+        "GSC query -> GA4 user",
+        "causalidade",
+        "posição média global comparada a benchmark sem posição/dispositivo"
+      ]
+    },
+    {
+      "from": "recommendation",
+      "to": "StudioBrief",
+      "key": [
+        "briefId",
+        "knowledgeVersion"
+      ],
+      "cardinality": "zero-or-one",
+      "forbidden": "alterar estratégia ou criar pauta automática adicional"
+    }
+  ],
+  "rules": [
+    {
+      "id": "R01",
+      "title": "Crescimento de audiência/visibilidade",
+      "queryIds": [
+        "ga_overview",
+        "ga_daily",
+        "gsc_total",
+        "gsc_daily"
+      ],
+      "period": "7 dias completos vs 7 anteriores; repetição exige 3 semanas para duas diferenças consecutivas",
+      "minimum": "GA4 sessions: base>=50 e delta>=20; GSC impressions: base>=100 e delta>=50",
+      "predicate": "relativeDelta>=0.25; calcular GA4 e GSC separadamente, sem score combinado",
+      "maturity": "initial; repeated somente quando ambas comparações cumprem os mínimos",
+      "action": "Revisar conteúdos/canais responsáveis pelo aumento observado",
+      "limitation": "Sem causalidade; não usar usuários somados ou porcentagem de base zero.",
+      "evidenceFields": [
+        "snapshotIds",
+        "rowKeys",
+        "current",
+        "previous",
+        "absoluteDelta",
+        "relativeDelta|null",
+        "denominators",
+        "effectivePeriods",
+        "filters",
+        "coverage",
+        "knowledgeVersion"
+      ],
+      "commonGates": true
+    },
+    {
+      "id": "R02",
+      "title": "Interesse temático recorrente",
+      "queryIds": [
+        "ga_pages",
+        "ga_article_daily"
+      ],
+      "period": "28 dias completos, divididos em quatro semanas; coorte publicada antes de start",
+      "minimum": ">=3 artigos, >=42 artigo-dias, >=30 views totais, >=10 views em pelo menos 3 semanas",
+      "predicate": "tema primário consistente; distribuição registrada em semanas, sem somar usuários",
+      "maturity": "initial por recorrência; repeated se também ocorrer na janela anterior comparável",
+      "action": "Considerar aprofundamento do tema com breve editorial existente",
+      "limitation": "Interesse agregado por conteúdo; não perfil psicológico, intenção de compra ou população representativa.",
+      "evidenceFields": [
+        "snapshotIds",
+        "rowKeys",
+        "current",
+        "previous",
+        "absoluteDelta",
+        "relativeDelta|null",
+        "denominators",
+        "effectivePeriods",
+        "filters",
+        "coverage",
+        "knowledgeVersion"
+      ],
+      "commonGates": true
+    },
+    {
+      "id": "R03",
+      "title": "Consultas emergentes relacionadas a serviços",
+      "queryIds": [
+        "gsc_queries",
+        "gsc_query_page"
+      ],
+      "period": "28 vs 28 completos, evidência semanal sob demanda",
+      "minimum": "current impressions>=50 e presentes em >=2 semanas; correspondência exact/curated_alias a keyword de serviço publicado",
+      "predicate": "se previous observado>=20, current>=2*previous e delta>=30; se previous ausente, apenas newly_observed com baseline desconhecido, sem percentual",
+      "maturity": "initial; repeated exige segunda janela independente com mínimos",
+      "action": "Revisar intenção e página correspondente antes de recomendar conteúdo",
+      "limitation": "GSC omite queries: newly_observed não é primeira busca real nem tendência consolidada.",
+      "evidenceFields": [
+        "snapshotIds",
+        "rowKeys",
+        "current",
+        "previous",
+        "absoluteDelta",
+        "relativeDelta|null",
+        "denominators",
+        "effectivePeriods",
+        "filters",
+        "coverage",
+        "knowledgeVersion"
+      ],
+      "commonGates": true
+    },
+    {
+      "id": "R04",
+      "title": "Impressões com CTR relativamente baixo",
+      "queryIds": [
+        "gsc_query_page"
+      ],
+      "period": "28 dias; comparar mesmo device/country/intent/brand e bucket posição 1–3,4–10,11–20",
+      "minimum": "alvo>=200 impressões; >=5 pares distintos com >=100 cada e total>=2000; cobertura e filtros equivalentes",
+      "predicate": "targetCtr<=0.5*weightedPeerCtr; peerCtr>0; bucket e posição alvo não mudam mais de 2 entre janelas; sem pares => sem diagnóstico",
+      "maturity": "initial; hipótese de otimização, nunca certeza estatística",
+      "action": "Revisar título, snippet e correspondência de intenção da URL",
+      "limitation": "Posição média esconde distribuição/SERP; benchmark é amostra própria limitada, não CTR ideal do mercado.",
+      "evidenceFields": [
+        "snapshotIds",
+        "rowKeys",
+        "current",
+        "previous",
+        "absoluteDelta",
+        "relativeDelta|null",
+        "denominators",
+        "effectivePeriods",
+        "filters",
+        "coverage",
+        "knowledgeVersion"
+      ],
+      "commonGates": true
+    },
+    {
+      "id": "R05",
+      "title": "Conteúdo com potencial de aprofundamento",
+      "queryIds": [
+        "ga_pages",
+        "gsc_query_page"
+      ],
+      "period": "28 dias vs anterior para contexto; conteúdo publicado há >=28 dias",
+      "minimum": "artigo>=50 views e activeUsers>=10; queries relacionadas somam >=50 impressões no conjunto retornado; tema/cluster conhecido",
+      "predicate": "keyword/intent aprovado e nenhuma publicação cobrindo subtema distinto no catálogo completo; não propor mesma tese de recentAngles",
+      "maturity": "initial; sem queries pode gerar somente hipótese strategic fundamentada em catálogo",
+      "action": "Propor aprofundamento com diferença de ângulo e briefId existente",
+      "limitation": "Métricas de leitura/engajamento não demonstram necessidade causal ou conteúdo lido até o fim.",
+      "evidenceFields": [
+        "snapshotIds",
+        "rowKeys",
+        "current",
+        "previous",
+        "absoluteDelta",
+        "relativeDelta|null",
+        "denominators",
+        "effectivePeriods",
+        "filters",
+        "coverage",
+        "knowledgeVersion"
+      ],
+      "commonGates": true
+    },
+    {
+      "id": "R06",
+      "title": "Interesse comercial observado",
+      "queryIds": [
+        "ga_events",
+        "ga_event_daily"
+      ],
+      "period": "28 dias completos",
+      "minimum": "service_view/contact_click/whatsapp_click/form_start/blog_to_service >=5 ocorrências em >=2 dias; generate_lead>=1 recibo medido",
+      "predicate": "exibir cada evento isoladamente; para generate_lead dizer evento de envio confirmado medido",
+      "maturity": "initial; só repeated com regra de crescimento e baseline próprios cumpridos",
+      "action": "Revisar página e chamada correspondente; acompanhar registros reais pelo fluxo existente",
+      "limitation": "Cinco cliques podem ser da mesma pessoa; sem funil sequencial, sem taxa de qualificação ou vendas.",
+      "evidenceFields": [
+        "snapshotIds",
+        "rowKeys",
+        "current",
+        "previous",
+        "absoluteDelta",
+        "relativeDelta|null",
+        "denominators",
+        "effectivePeriods",
+        "filters",
+        "coverage",
+        "knowledgeVersion"
+      ],
+      "commonGates": true
+    },
+    {
+      "id": "R07",
+      "title": "Possível lacuna editorial",
+      "queryIds": [
+        "gsc_queries",
+        "gsc_query_page"
+      ],
+      "period": "catálogo/estratégia atuais, GSC 28 dias quando disponível",
+      "minimum": "catálogo completo, keyword P1/P2 do Studio, zero artigos publicados com mesmo intentGroup; drafts/reservas verificados",
+      "predicate": "lacuna com query exact/alias>=50 impressões => initial; sem volume => strategic; catálogo incompleto => insufficient",
+      "maturity": "initial ou strategic",
+      "action": "Oferecer pauta de brief existente e destino público válido, sem exigir CTA",
+      "limitation": "Ausência de artigo não prova demanda; conteúdo draft/reservado muda ação para revisar existente.",
+      "evidenceFields": [
+        "snapshotIds",
+        "rowKeys",
+        "current",
+        "previous",
+        "absoluteDelta",
+        "relativeDelta|null",
+        "denominators",
+        "effectivePeriods",
+        "filters",
+        "coverage",
+        "knowledgeVersion"
+      ],
+      "commonGates": true
+    },
+    {
+      "id": "R08",
+      "title": "Conteúdo que pode precisar de atualização",
+      "queryIds": [
+        "ga_pages",
+        "ga_article_daily",
+        "gsc_pages"
+      ],
+      "period": "28 vs 28; repetir em segunda comparação sem sobreposição",
+      "minimum": "artigo>=180 dias desde updatedAt confiável; baseline views>=100 ou impressions>=200; queda absoluta>=30 views ou >=60 impressões",
+      "predicate": "queda relativa>=0.30 nas duas comparações; mesma coorte/URL/classificação; sem migração/redirect detectado",
+      "maturity": "repeated",
+      "action": "Revisão humana do conteúdo, links, validade e intenção antes de editar",
+      "limitation": "Sazonalidade, mix de tráfego e atualização da fonte podem explicar queda; idade sozinha não indica desatualização.",
+      "evidenceFields": [
+        "snapshotIds",
+        "rowKeys",
+        "current",
+        "previous",
+        "absoluteDelta",
+        "relativeDelta|null",
+        "denominators",
+        "effectivePeriods",
+        "filters",
+        "coverage",
+        "knowledgeVersion"
+      ],
+      "commonGates": true
+    },
+    {
+      "id": "R09",
+      "title": "Possível conflito de intenção",
+      "queryIds": [
+        "gsc_query_page"
+      ],
+      "period": "28 dias",
+      "minimum": "mesma query/intent em >=2 URLs canônicas; cada URL>=50 impressões; soma retornada>=200; sem hreflang/alias confundido",
+      "predicate": ">=2 páginas da mesma língua destinadas ao mesmo intentGroup; estratégia não distingue finalidade",
+      "maturity": "initial",
+      "action": "Conferir SERP e papéis das páginas; manter como hipótese para revisão",
+      "limitation": "Não diagnosticar canibalização automaticamente; URLs podem atender intenções complementares.",
+      "evidenceFields": [
+        "snapshotIds",
+        "rowKeys",
+        "current",
+        "previous",
+        "absoluteDelta",
+        "relativeDelta|null",
+        "denominators",
+        "effectivePeriods",
+        "filters",
+        "coverage",
+        "knowledgeVersion"
+      ],
+      "commonGates": true
+    }
+  ],
+  "classification": {
+    "clusters": [
+      {
+        "id": "C1",
+        "label": "Identidade em uso"
+      },
+      {
+        "id": "C2",
+        "label": "Material comercial que funciona no uso"
+      },
+      {
+        "id": "C3",
+        "label": "Direção e colaboração"
+      },
+      {
+        "id": "C4",
+        "label": "Voz e repertório"
+      }
+    ],
+    "categoriesInitialMap": {
+      "identidade-visual": "C1",
+      "branding": "C1",
+      "direcao-de-arte": "C3",
+      "tecnologia": "C4",
+      "referencias": "C4"
+    },
+    "noImplicitMap": [
+      "processo",
+      "design-editorial sem metadado confirmado",
+      "CL01..CL10 do dataset exploratório"
+    ],
+    "precedence": [
+      "human_override",
+      "studio_editorial_decision",
+      "explicit_category_map",
+      "lexical_review_candidate",
+      "unclassified"
+    ],
+    "thematicIds": "IDs estáveis exportados pelo Studio; tema primário revisável e tags secundárias, sem inferir clusters extras.",
+    "revision": "PUT com expectedRevision; CAS, 409 em conflito, append-only history; originVersion e evidenceIds obrigatórios. null remove override e volta a derivação, com registro da decisão.",
+    "keywordMatch": {
+      "steps": [
+        "NFKC + casefold + whitespace; versão accent-folded auxiliar; preservar original sanitizado.",
+        "Igualdade de frase normalizada => exact.",
+        "Alias explicitamente aprovado no Studio => curated_alias.",
+        "Cobertura de tokens significativos >=0.8 da keyword, pelo menos 2 tokens compartilhados e intenção compatível => lexical_candidate, sujeito a revisão.",
+        "Nenhum match ou ambiguidade entre intenções => unmatched/ambiguous. Nenhuma tradução, stem agressivo ou embedding automático."
+      ],
+      "stopwords": [
+        "a",
+        "o",
+        "as",
+        "os",
+        "de",
+        "da",
+        "do",
+        "das",
+        "dos",
+        "e",
+        "em",
+        "para",
+        "com",
+        "um",
+        "uma"
+      ],
+      "negationMustPreserve": [
+        "não",
+        "nao",
+        "sem"
+      ],
+      "never": "Não somar volume de sinônimos nem tratar lexical_candidate como demanda validada; usar keywordId/intentGroupId estáveis."
+    }
+  },
+  "evidence": {
+    "maturity": {
+      "insufficient": "gate de fonte/volume falhou; descrição só",
+      "initial": "mínimos da regra em uma janela completa",
+      "repeated": "mesma direção em duas comparações semanais não sobrepostas, ambas com mínimos; não significância estatística",
+      "strategic": "hipótese sustentada apenas por estratégia/catálogo, explicitamente sem demanda observada"
+    },
+    "commonGates": [
+      "envelopes compatíveis e não expirados",
+      "datas completas",
+      "sem erro, amostra, thresholding, other row ou truncamento para cálculos que exigem completude",
+      "ambas janelas de igual duração e versão de classificação",
+      "zero é confirmado, não preenchido a partir de dados ausentes",
+      "todos os valores absolutos e denominadores disponíveis",
+      "nenhuma causalidade nem associação de pessoas GA4 a queries GSC"
+    ],
+    "maxSourceAgeHours": {
+      "ga4": 24,
+      "gsc": 48,
+      "studio": 24
+    },
+    "ruleVersion": "rules-1",
+    "thresholdNature": "Limiar editorial conservador fixo, não modelo probabilístico ou score; qualquer mudança é versionada e revisada."
+  },
+  "recommendationPolicy": {
+    "maxItems": 3,
+    "sort": [
+      "observed repeated antes de observed initial antes de strategic",
+      "prioridade estratégica explícita do Studio P1/P2/P3, sem inventar pesos",
+      "maior evidência absoluta dentro da mesma métrica/regra",
+      "ruleId + pageKey + keywordId em ordem lexical para desempate estável"
+    ],
+    "diversity": "no máximo uma recomendação por (cluster, intentGroupId); deduplicar mesma página/ação em regras diferentes",
+    "validHours": 48,
+    "repeatCooldownDays": 14,
+    "observedEligibility": "Uma regra initial/repeated, mínimo da regra cumprido, catálogo completo e keyword exact/curated_alias ou página publicada vinculada.",
+    "strategicEligibility": "Lacuna de catálogo com prioridade/brief explícitos; rotular hipótese, não tendência; não alimentar corroboratedBrief.",
+    "autopilot": "Somente observed + knowledgeVersion igual + briefId presente nos quatro briefs recebidos + cache válido. Mapear melhor candidato para GenerationContext.corroboratedBrief. Sem match retornar undefined.",
+    "noMutation": [
+      "pesos",
+      "preferred",
+      "publicação",
+      "estratégia",
+      "frequência",
+      "fila",
+      "revisão humana"
+    ],
+    "editorialOnly": "Hipótese stratégique sem observação pode aparecer como strategic, mas não alimentar corroboratedBrief."
+  },
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/api/intelligence/overview",
+      "inputSchema": "Filters (query string)",
+      "responseSchema": "Overview",
+      "authentication": "Lastro owner existente; Origin obrigatório em mutations; no-store privado",
+      "behavior": "Somente cache; não chama Google ou Studio. Inicialmente pending; mostra capacidades e próximos tempos."
+    },
+    {
+      "method": "GET",
+      "path": "/api/intelligence/content",
+      "inputSchema": "Filters + cursor:string<=256 + sort:views|growth|engagement|impressions|clicks",
+      "responseSchema": "ContentList",
+      "authentication": "Lastro owner existente; Origin obrigatório em mutations; no-store privado",
+      "behavior": "Páginas públicas; até 50; dados de ranking na mesma janela, sem média de usuários."
+    },
+    {
+      "method": "GET",
+      "path": "/api/intelligence/articles/:id",
+      "inputSchema": "Filters; id de catálogo<=180",
+      "responseSchema": "ArticleDetail",
+      "authentication": "Lastro owner existente; Origin obrigatório em mutations; no-store privado",
+      "behavior": "Detalhe progressivo; nenhuma URL upstream livre."
+    },
+    {
+      "method": "GET",
+      "path": "/api/intelligence/search",
+      "inputSchema": "Filters",
+      "responseSchema": "Envelope",
+      "authentication": "Lastro owner existente; Origin obrigatório em mutations; no-store privado",
+      "behavior": "Totais, série, query/page e query-page on-demand, por queryId explícito."
+    },
+    {
+      "method": "GET",
+      "path": "/api/intelligence/conversions",
+      "inputSchema": "Filters",
+      "responseSchema": "Envelope",
+      "authentication": "Lastro owner existente; Origin obrigatório em mutations; no-store privado",
+      "behavior": "Apenas seis eventNames. Sem dados de contatos."
+    },
+    {
+      "method": "GET",
+      "path": "/api/intelligence/insights",
+      "inputSchema": "Filters",
+      "responseSchema": "Recommendations",
+      "authentication": "Lastro owner existente; Origin obrigatório em mutations; no-store privado",
+      "behavior": "Derivação/cache; no máximo 3 recomendações, briefing determinístico."
+    },
+    {
+      "method": "POST",
+      "path": "/api/intelligence/refresh",
+      "inputSchema": "{filters:Filters, section:overview|content|search|conversions|article, articleId?:string}",
+      "responseSchema": "Job",
+      "authentication": "Lastro owner existente; Origin obrigatório em mutations; no-store privado",
+      "behavior": "Até 4 KiB; idempotência por filtro+section+versão; reserva e enfileira no controle D1, HTTP202. Sem refresh forçado que contorne TTL."
+    },
+    {
+      "method": "POST",
+      "path": "/api/intelligence/realtime",
+      "inputSchema": "{device?:desktop|mobile|tablet,country?:ISO2,cityId?:string}",
+      "responseSchema": "Envelope",
+      "authentication": "Lastro owner existente; Origin obrigatório em mutations; no-store privado",
+      "behavior": "Sem escopo/data herdados; browser visível pede no máximo 1/min; lease+cache compartilhado. Se gate falhar, conditioned/blocked sem Google."
+    },
+    {
+      "method": "PUT",
+      "path": "/api/intelligence/articles/:id/classification",
+      "inputSchema": "ClassificationInput",
+      "responseSchema": "Classification",
+      "authentication": "Lastro owner existente; Origin obrigatório em mutations; no-store privado",
+      "behavior": "Até 4 KiB; CAS revision e append-only; valida IDs do Studio, não altera estratégia."
+    },
+    {
+      "method": "POST",
+      "path": "/api/intelligence/insights/:id/decision",
+      "inputSchema": "Decision",
+      "responseSchema": "{id:string,revision:integer,action:accepted|dismissed}",
+      "authentication": "Lastro owner existente; Origin obrigatório em mutations; no-store privado",
+      "behavior": "Até 4 KiB; idempotência/CAS; decisão não cria draft ou publicação."
+    },
+    {
+      "method": "GET",
+      "path": "/integration/v1/intelligence-context",
+      "inputSchema": "cursor opaco <=256, omitido primeira página",
+      "responseSchema": "StudioProjection",
+      "authentication": "HMAC sign/verify existente + binding STUDIO; nunca endpoint público",
+      "behavior": "Contrato adicional; primeira página traz strategy; demais strategy=null. Cursor contém knowledgeVersion/contentHash; mudança durante paginação =>409 e reinício limitado. Até50 páginas de conteúdo por resposta, no máximo10 respostas/500 páginas de catálogo no total; truncamento explícito. Sem raw markdown ou formulário."
+    }
+  ],
+  "schemas": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://lastro.marioserafim.com.br/contracts/intelligence-spec-1.0",
+    "$defs": {
+      "Period": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "start",
+          "end",
+          "timeZone"
+        ],
+        "properties": {
+          "start": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "end": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "timeZone": {
+            "type": "string",
+            "maxLength": 60
+          }
+        }
+      },
+      "Filters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "preset",
+          "scope"
+        ],
+        "properties": {
+          "preset": {
+            "type": "string",
+            "enum": [
+              "today",
+              "yesterday",
+              "7d",
+              "28d",
+              "90d",
+              "custom"
+            ]
+          },
+          "start": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "end": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "portfolio",
+              "blog",
+              "services",
+              "projects"
+            ]
+          },
+          "sourceMedium": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "channel": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "device": {
+            "type": "string",
+            "enum": [
+              "desktop",
+              "mobile",
+              "tablet"
+            ]
+          },
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "cityId": {
+            "type": "string",
+            "pattern": "^[0-9]{1,20}$"
+          },
+          "contentLanguage": {
+            "type": "string",
+            "enum": [
+              "pt-BR",
+              "en"
+            ]
+          },
+          "browserLanguage": {
+            "type": "string",
+            "maxLength": 20
+          }
+        }
+      },
+      "Coverage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "complete",
+          "truncated",
+          "privacy",
+          "sampled",
+          "rowCount",
+          "returnedRows",
+          "sourceTimeZone",
+          "limitations"
+        ],
+        "properties": {
+          "complete": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "privacy": {
+            "type": "boolean"
+          },
+          "sampled": {
+            "type": "boolean"
+          },
+          "rowCount": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "returnedRows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sourceTimeZone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limitations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "maxItems": 12
+          }
+        }
+      },
+      "Measure": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "metric",
+          "value",
+          "state",
+          "unit"
+        ],
+        "properties": {
+          "metric": {
+            "type": "string",
+            "enum": [
+              "active_users",
+              "total_users",
+              "new_users",
+              "sessions",
+              "views",
+              "engaged_sessions",
+              "engagement_seconds",
+              "returning_users",
+              "engagement_rate",
+              "page_engagement_seconds_per_active_user",
+              "realtime_active_users",
+              "search_clicks",
+              "search_impressions",
+              "search_ctr",
+              "search_position",
+              "article_count",
+              "article_days",
+              "views_per_article_day",
+              "absolute_change",
+              "relative_change",
+              "commercial_event_count"
+            ]
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "available",
+              "confirmed_zero",
+              "pending",
+              "unavailable",
+              "delayed",
+              "error",
+              "privacy",
+              "insufficient",
+              "quota_blocked",
+              "conditioned"
+            ]
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "users",
+              "sessions",
+              "views",
+              "seconds",
+              "ratio",
+              "clicks",
+              "impressions",
+              "position",
+              "articles",
+              "article-days",
+              "views/article-day",
+              "same_as_base",
+              "events"
+            ]
+          },
+          "numerator": {
+            "type": "number"
+          },
+          "denominator": {
+            "type": "number"
+          }
+        }
+      },
+      "Row": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "dimensions",
+          "measures"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "dimensions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxProperties": 6
+          },
+          "measures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Measure"
+            },
+            "maxItems": 12
+          }
+        }
+      },
+      "Report": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "queryId",
+          "rows",
+          "aggregation",
+          "appliedFilters",
+          "unsupportedFilters"
+        ],
+        "properties": {
+          "queryId": {
+            "type": "string",
+            "enum": [
+              "ga_overview",
+              "ga_daily",
+              "ga_returning",
+              "ga_pages",
+              "ga_article_daily",
+              "ga_landing",
+              "ga_acquisition",
+              "ga_country",
+              "ga_city",
+              "ga_device",
+              "ga_browser_language",
+              "ga_events",
+              "ga_event_daily",
+              "ga_event_service",
+              "ga_stream_audit",
+              "ga_metadata",
+              "ga_compatibility",
+              "ga_realtime",
+              "gsc_total",
+              "gsc_daily",
+              "gsc_pages",
+              "gsc_queries",
+              "gsc_query_page",
+              "gsc_device",
+              "gsc_country",
+              "gsc_article_daily"
+            ]
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Row"
+            },
+            "maxItems": 500
+          },
+          "aggregation": {
+            "type": "string",
+            "enum": [
+              "ga4_native",
+              "byPage",
+              "derived"
+            ]
+          },
+          "appliedFilters": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "maxItems": 12
+          },
+          "unsupportedFilters": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "maxItems": 8
+          }
+        }
+      },
+      "Envelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "state",
+          "filterHash",
+          "requested",
+          "effective",
+          "previous",
+          "fetchedAt",
+          "expiresAt",
+          "stale",
+          "source",
+          "snapshotId",
+          "coverage",
+          "data",
+          "errorCode",
+          "retryAt"
+        ],
+        "properties": {
+          "version": {
+            "const": "intelligence-1.0"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "available",
+              "confirmed_zero",
+              "pending",
+              "unavailable",
+              "delayed",
+              "error",
+              "privacy",
+              "insufficient",
+              "quota_blocked",
+              "conditioned"
+            ]
+          },
+          "filterHash": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "requested": {
+            "$ref": "#/$defs/Period"
+          },
+          "effective": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Period"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Period"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fetchedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "ga4",
+              "gsc",
+              "studio",
+              "derived"
+            ]
+          },
+          "snapshotId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 180
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "coverage": {
+            "$ref": "#/$defs/Coverage"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Report"
+                },
+                "maxItems": 26
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errorCode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retryAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Overview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "filters",
+          "ga4",
+          "gsc",
+          "catalogueState",
+          "crossSourceEnabled",
+          "capabilities",
+          "nextPollAt"
+        ],
+        "properties": {
+          "version": {
+            "const": "intelligence-1.0"
+          },
+          "filters": {
+            "$ref": "#/$defs/Filters"
+          },
+          "ga4": {
+            "$ref": "#/$defs/Envelope"
+          },
+          "gsc": {
+            "$ref": "#/$defs/Envelope"
+          },
+          "catalogueState": {
+            "type": "string",
+            "enum": [
+              "available",
+              "confirmed_zero",
+              "pending",
+              "unavailable",
+              "delayed",
+              "error",
+              "privacy",
+              "insufficient",
+              "quota_blocked",
+              "conditioned"
+            ]
+          },
+          "crossSourceEnabled": {
+            "type": "boolean"
+          },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "Disponível",
+                "Disponível com ampliação da integração",
+                "Dependente de instrumentação",
+                "Indisponível ou condicionado"
+              ]
+            }
+          },
+          "nextPollAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Page": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "contentId",
+          "pageKey",
+          "canonicalUrl",
+          "path",
+          "locale",
+          "scope",
+          "title",
+          "summary",
+          "category",
+          "publishedAt",
+          "updatedAt",
+          "status",
+          "studioUrl",
+          "revision",
+          "cluster",
+          "primaryTopicId",
+          "keywordIds",
+          "intentGroupIds",
+          "briefIds",
+          "projectIds",
+          "serviceIds",
+          "aliases",
+          "linkVerifiedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "contentId": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "pageKey": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "canonicalUrl": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "pt-BR",
+              "en",
+              "unknown"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "portfolio",
+              "blog",
+              "services",
+              "projects",
+              "unknown"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "publishedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "published",
+              "draft",
+              "withdrawn",
+              "demo",
+              "unknown"
+            ]
+          },
+          "studioUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "cluster": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "C1",
+                  "C2",
+                  "C3",
+                  "C4"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "primaryTopicId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "keywordIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 40
+            },
+            "maxItems": 20
+          },
+          "intentGroupIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "maxItems": 20
+          },
+          "briefIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 30
+            },
+            "maxItems": 20
+          },
+          "projectIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "maxItems": 10
+          },
+          "serviceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "maxItems": 10
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "maxItems": 10
+          },
+          "linkVerifiedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Keyword": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "term",
+          "aliases",
+          "intentGroupId",
+          "intent",
+          "priority",
+          "cluster",
+          "pagePaths",
+          "briefIds",
+          "evidenceKind",
+          "sourceRevision",
+          "sourceIds"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "term": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "maxItems": 12
+          },
+          "intentGroupId": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "intent": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "P1",
+              "P2",
+              "P3",
+              "conditioned"
+            ]
+          },
+          "cluster": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "C1",
+                  "C2",
+                  "C3",
+                  "C4"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pagePaths": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "maxItems": 10
+          },
+          "briefIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 30
+            },
+            "maxItems": 10
+          },
+          "evidenceKind": {
+            "type": "string",
+            "enum": [
+              "strategic_hypothesis",
+              "observed_query"
+            ]
+          },
+          "sourceRevision": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "sourceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "maxItems": 10
+          }
+        }
+      },
+      "Brief": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "cluster",
+          "mode",
+          "theme",
+          "angle",
+          "keywordIds",
+          "links",
+          "priority"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 30
+          },
+          "cluster": {
+            "type": "string",
+            "enum": [
+              "C1",
+              "C2",
+              "C3",
+              "C4"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "autoral",
+              "estrategica",
+              "contemporanea"
+            ]
+          },
+          "theme": {
+            "type": "string",
+            "maxLength": 140
+          },
+          "angle": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "keywordIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 40
+            },
+            "maxItems": 10
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "maxItems": 2
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "P1",
+              "P2",
+              "P3",
+              "conditioned"
+            ]
+          }
+        }
+      },
+      "Strategy": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "clusters",
+          "topics",
+          "keywords",
+          "briefs",
+          "synonymRevision",
+          "sourceRevision"
+        ],
+        "properties": {
+          "clusters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "enum": [
+                    "C1",
+                    "C2",
+                    "C3",
+                    "C4"
+                  ]
+                },
+                "label": {
+                  "type": "string",
+                  "maxLength": 120
+                }
+              }
+            },
+            "maxItems": 4
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "label": {
+                  "type": "string",
+                  "maxLength": 120
+                }
+              }
+            },
+            "maxItems": 60
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Keyword"
+            },
+            "maxItems": 100
+          },
+          "briefs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Brief"
+            },
+            "maxItems": 60
+          },
+          "synonymRevision": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "sourceRevision": {
+            "type": "string",
+            "maxLength": 80
+          }
+        }
+      },
+      "StudioProjection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "knowledgeVersion",
+          "contentHash",
+          "generatedAt",
+          "complete",
+          "nextCursor",
+          "pages",
+          "strategy",
+          "limitations"
+        ],
+        "properties": {
+          "version": {
+            "const": "studio-intelligence-1.0"
+          },
+          "knowledgeVersion": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "contentHash": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Page"
+            },
+            "maxItems": 50
+          },
+          "strategy": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Strategy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limitations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "maxItems": 12
+          }
+        }
+      },
+      "ClassificationInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedRevision",
+          "cluster",
+          "primaryTopicId",
+          "reason",
+          "evidenceIds"
+        ],
+        "properties": {
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cluster": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "C1",
+                  "C2",
+                  "C3",
+                  "C4"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "primaryTopicId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "maxItems": 8
+          }
+        }
+      },
+      "Classification": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pageId",
+          "revision",
+          "cluster",
+          "primaryTopicId",
+          "method",
+          "originVersion",
+          "updatedAt",
+          "reason",
+          "evidenceIds"
+        ],
+        "properties": {
+          "pageId": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cluster": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "C1",
+                  "C2",
+                  "C3",
+                  "C4"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "primaryTopicId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "human_override",
+              "studio_editorial_decision",
+              "explicit_category_map",
+              "lexical_review_candidate",
+              "unclassified"
+            ]
+          },
+          "originVersion": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "maxItems": 8
+          }
+        }
+      },
+      "Insight": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "ruleId",
+          "ruleVersion",
+          "maturity",
+          "evidenceIds",
+          "periods",
+          "changed",
+          "interpretation",
+          "action",
+          "limitations",
+          "articleIds",
+          "keywordIds",
+          "briefId",
+          "knowledgeVersion",
+          "validUntil",
+          "evidence"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "ruleId": {
+            "type": "string",
+            "enum": [
+              "R01",
+              "R02",
+              "R03",
+              "R04",
+              "R05",
+              "R06",
+              "R07",
+              "R08",
+              "R09"
+            ]
+          },
+          "ruleVersion": {
+            "const": "rules-1"
+          },
+          "maturity": {
+            "type": "string",
+            "enum": [
+              "insufficient",
+              "initial",
+              "repeated",
+              "strategic"
+            ]
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "maxItems": 20
+          },
+          "periods": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Period"
+            },
+            "maxItems": 4
+          },
+          "changed": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "interpretation": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "action": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "limitations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "maxItems": 8
+          },
+          "articleIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "maxItems": 10
+          },
+          "keywordIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 40
+            },
+            "maxItems": 10
+          },
+          "briefId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 30
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "knowledgeVersion": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "validUntil": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Evidence"
+            },
+            "maxItems": 20
+          }
+        }
+      },
+      "Recommendations": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "items",
+          "briefing",
+          "generatedAt"
+        ],
+        "properties": {
+          "version": {
+            "const": "intelligence-1.0"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Insight"
+            },
+            "maxItems": 3
+          },
+          "briefing": {
+            "type": "string",
+            "maxLength": 1800
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ArticleDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "page",
+          "classification",
+          "ga4",
+          "gsc",
+          "relatedQueries",
+          "insights"
+        ],
+        "properties": {
+          "version": {
+            "const": "intelligence-1.0"
+          },
+          "page": {
+            "$ref": "#/$defs/Page"
+          },
+          "classification": {
+            "$ref": "#/$defs/Classification"
+          },
+          "ga4": {
+            "$ref": "#/$defs/Envelope"
+          },
+          "gsc": {
+            "$ref": "#/$defs/Envelope"
+          },
+          "relatedQueries": {
+            "$ref": "#/$defs/Envelope"
+          },
+          "insights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Insight"
+            },
+            "maxItems": 6
+          }
+        }
+      },
+      "ContentList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "pages",
+          "ga4",
+          "gsc",
+          "nextCursor"
+        ],
+        "properties": {
+          "version": {
+            "const": "intelligence-1.0"
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Page"
+            },
+            "maxItems": 50
+          },
+          "ga4": {
+            "$ref": "#/$defs/Envelope"
+          },
+          "gsc": {
+            "$ref": "#/$defs/Envelope"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Job": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "state",
+          "retryAt",
+          "errorCode"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "done",
+              "blocked",
+              "failed"
+            ]
+          },
+          "retryAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errorCode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Decision": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "expectedRevision",
+          "reason"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "dismissed"
+            ]
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "errorCode",
+          "message",
+          "retryAt"
+        ],
+        "properties": {
+          "errorCode": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "retryAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Evidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "snapshotId",
+          "queryId",
+          "rowKey",
+          "metric",
+          "current",
+          "previous",
+          "absoluteDelta",
+          "relativeDelta",
+          "period",
+          "previousPeriod",
+          "denominator",
+          "filterHash",
+          "coverage"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "snapshotId": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "queryId": {
+            "type": "string",
+            "enum": [
+              "ga_overview",
+              "ga_daily",
+              "ga_returning",
+              "ga_pages",
+              "ga_article_daily",
+              "ga_landing",
+              "ga_acquisition",
+              "ga_country",
+              "ga_city",
+              "ga_device",
+              "ga_browser_language",
+              "ga_events",
+              "ga_event_daily",
+              "ga_event_service",
+              "ga_stream_audit",
+              "ga_metadata",
+              "ga_compatibility",
+              "ga_realtime",
+              "gsc_total",
+              "gsc_daily",
+              "gsc_pages",
+              "gsc_queries",
+              "gsc_query_page",
+              "gsc_device",
+              "gsc_country",
+              "gsc_article_daily"
+            ]
+          },
+          "rowKey": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "active_users",
+              "total_users",
+              "new_users",
+              "sessions",
+              "views",
+              "engaged_sessions",
+              "engagement_seconds",
+              "returning_users",
+              "engagement_rate",
+              "page_engagement_seconds_per_active_user",
+              "realtime_active_users",
+              "search_clicks",
+              "search_impressions",
+              "search_ctr",
+              "search_position",
+              "article_count",
+              "article_days",
+              "views_per_article_day",
+              "absolute_change",
+              "relative_change",
+              "commercial_event_count"
+            ]
+          },
+          "current": {
+            "type": "number"
+          },
+          "previous": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "absoluteDelta": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "relativeDelta": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "period": {
+            "$ref": "#/$defs/Period"
+          },
+          "previousPeriod": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Period"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "denominator": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "filterHash": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "coverage": {
+            "$ref": "#/$defs/Coverage"
+          }
+        }
+      }
+    },
+    "note": "Este recurso contém definições, não um schema raiz de resposta. Validar com $ref #/$defs/<tipo>. Todas as datas, URLs e strings exigem validações semânticas adicionais do handoff; schema sozinho não autoriza host externo."
+  },
+  "storage": {
+    "existingDb": "DB/lastro; não criar banco",
+    "existingSnapshotTable": "analytics_cache",
+    "snapshotKey": "intel:v1:<source>:<queryId>:SHA256(property+nativeDates+filtersSorted+canonicalVersion+knowledgeVersion+queryVersion)",
+    "snapshotPayload": "Envelope; até256 KiB; Report filas <=500; nunca raw response ou query string URL. Consultas textuais GSC sanitizadas apenas no banco privado, não nos logs/git.",
+    "schemaSql": [
+      "CREATE TABLE intelligence_jobs (id TEXT PRIMARY KEY, source TEXT NOT NULL, query_id TEXT NOT NULL, filter_hash TEXT NOT NULL, payload_json TEXT NOT NULL CHECK(json_valid(payload_json)), state TEXT NOT NULL CHECK(state IN ('pending','running','done','blocked','failed')), next_at INTEGER NOT NULL, lease_until INTEGER NOT NULL DEFAULT 0, lease_token TEXT, attempts INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, UNIQUE(source,query_id,filter_hash));",
+      "CREATE INDEX intelligence_jobs_due ON intelligence_jobs(state,next_at,lease_until);",
+      "CREATE TABLE intelligence_budget (resource TEXT NOT NULL, window_start TEXT NOT NULL, reserved INTEGER NOT NULL DEFAULT 0 CHECK(reserved>=0), ceiling INTEGER NOT NULL, verified_until INTEGER NOT NULL, blocked INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(resource,window_start));",
+      "CREATE TABLE intelligence_pages (id TEXT PRIMARY KEY, page_key TEXT NOT NULL UNIQUE, content_id TEXT NOT NULL, scope TEXT NOT NULL, locale TEXT NOT NULL, status TEXT NOT NULL, source_revision TEXT NOT NULL, metadata_json TEXT NOT NULL CHECK(json_valid(metadata_json)), synced_at INTEGER NOT NULL);",
+      "CREATE INDEX intelligence_pages_scope ON intelligence_pages(scope,status,id);",
+      "CREATE TABLE intelligence_classifications (page_id TEXT NOT NULL, revision INTEGER NOT NULL, cluster TEXT CHECK(cluster IN ('C1','C2','C3','C4') OR cluster IS NULL), topic_id TEXT, method TEXT NOT NULL, origin_version TEXT NOT NULL, reason TEXT NOT NULL, evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)), updated_at INTEGER NOT NULL, PRIMARY KEY(page_id,revision));",
+      "CREATE TABLE intelligence_insight_decisions (insight_id TEXT NOT NULL, revision INTEGER NOT NULL, action TEXT NOT NULL CHECK(action IN ('accepted','dismissed')), reason TEXT NOT NULL, decided_at INTEGER NOT NULL, PRIMARY KEY(insight_id,revision));"
+    ],
+    "currentClassification": "SELECT * FROM intelligence_classifications WHERE page_id=? ORDER BY revision DESC LIMIT 1",
+    "classificationCAS": "INSERT ... SELECT ... WHERE COALESCE((SELECT MAX(revision) FROM intelligence_classifications WHERE page_id=?),0)=expectedRevision; PK garante conflito concorrente; changes=0=>409.",
+    "lease": "Claim via UPDATE ... WHERE state='pending' AND next_at<=now AND lease_until<=now RETURNING id; token UUID novo. lease=90s, deadline upstream 10s. Toda gravação/renovação/liberação WHERE lease_token=token AND lease_until>=now; não usar só timestamp como fencing.",
+    "quotaReservation": "UPDATE intelligence_budget SET reserved=reserved+? WHERE resource=? AND window_start=? AND blocked=0 AND verified_until>=now AND reserved+?<=ceiling RETURNING reserved. Linhas de orçamento devem ser atestadas previamente. Ausência bloqueia. Falha conserva reserva até confirmar custo não consumido.",
+    "scheduling": "Reusar slots 13/43 do cron editorial, primeiro scheduledSearchConsole legado se devido. Só um job novo por invocação quando livre; max2 upstream reports/job, até8 statements D1, sem loops de backlog. Refresh interativo enfileira; modo executor interativo só se couber nos mesmos budgets e limite CPU Free.",
+    "retention": {
+      "snapshotDays": 180,
+      "failedJobDays": 7,
+      "completedJobDays": 7,
+      "maxSnapshotRows": 256,
+      "maxSnapshotBytes": 67108864,
+      "cataloguePages": 500,
+      "classificationHistory": "Preservar revisões humanas; não purge por limite financeiro",
+      "legacyTables": "não tocar",
+      "eviction": "Só intel:v1, índice por fetched_at ou seleção limitada por id; max20 snapshots/job; não apagar registros para liberar franquia essencial."
+    },
+    "consistency": "Snapshot+checkpoint publicados no mesmo batch condicionado ao lease. Nunca overwriting com resposta tardia ou generation GSC antiga. Hash de estratégia/catalogue muda invalidando derived cache, não apagando histórico humano.",
+    "payloadLimits": {
+      "perSnapshotBytes": 262144,
+      "totalNamespaceBytes": 67108864,
+      "snapshotDays": 180,
+      "failedJobDays": 7,
+      "completedJobDays": 7,
+      "retentionRule": "TTL somente em intel:v1; preservar classificação humana e dados legados."
+    },
+    "jobs": {
+      "leaseSeconds": 90,
+      "upstreamTimeoutSeconds": 10,
+      "maxAttempts": 3,
+      "maxNewQueriesPerCronInvocation": 2,
+      "existingCronSlots": [
+        "13,43"
+      ],
+      "priority": "scheduledSearchConsole já vencido tem precedência; no máximo um job de inteligência após trabalho existente no slot.",
+      "fencing": "Toda publicação, retry e liberação compara token de lease e validade.",
+      "publish": "Snapshot, cursor e estado de job em lote condicional ao lease.",
+      "deduplication": "source + queryId + filterHash; unique constraint."
+    },
+    "newMigration": "migrations/0021_intelligence.sql somente se sequencial atual confirmar número livre; há duplicatas históricas 0015/0016; nunca renumerar. Adicionar no mesmo D1."
+  },
+  "quotas": {
+    "policy": "ZERO_COST_POLICY.md",
+    "additionalCostBRL": 0,
+    "newAIInference": false,
+    "additionalAiNeurons": 0,
+    "newPaidDependencies": [],
+    "newBindings": [],
+    "newCrons": 0,
+    "providerLimits": {
+      "workersFreeRequestsPerDay": 100000,
+      "workersFreeCpuMs": 10,
+      "d1RowsReadPerDay": 5000000,
+      "d1RowsWrittenPerDay": 100000,
+      "d1TotalStorageGB": 5,
+      "workersAiNeuronsPerDay": 10000,
+      "ga4Standard": {
+        "coreTokensDay": 200000,
+        "coreTokensHour": 40000,
+        "coreTokensProjectPropertyHour": 14000,
+        "realtimeTokensDay": 200000,
+        "realtimeTokensHour": 40000,
+        "realtimeTokensProjectPropertyHour": 14000,
+        "concurrent": 10,
+        "serverErrorsProjectPropertyHour": 10
+      },
+      "gsc": "Carga curta10min/longa1dia + QPS/QPM/QPD; conferir quota efetiva do projeto. Não perseguir rowLimit máximo."
+    },
+    "authorization": "Plano Free e bloqueio do fornecedor comprovados por painel + fonte oficial; baseline agregado da conta/propriedade inclui outros projetos. Artefato de atestação sem segredo/valores financeiros; verificação necessária antes de aumentar carga. Se não confirmado => categoria E e execução opcional bloqueada.",
+    "localCaps": {
+      "workerApiRequestsDay": 2500,
+      "ga4CoreCallsDay": 80,
+      "gscCallsDay": 40,
+      "realtimeCallsDay": 480,
+      "realtimeCallsPerMinute": 1,
+      "providerConcurrency": 1,
+      "d1ReadRowsDay": 100000,
+      "d1WriteRowsDay": 10000,
+      "newSnapshotBytes": 67108864,
+      "ga4CoreTokenReservationPerCall": 500,
+      "ga4CoreTokenAllocationDay": 8000,
+      "ga4RealtimeTokenAllocationDay": 8000,
+      "note": "Reservas locais são apenas teto preventivo, nunca comprovam custo zero ou substituem cotas oficiais. Baseline real agregado precisa deixar essa capacidade disponível."
+    },
+    "tokenReservation": "Reservar 500 tokens preventivos por chamada GA4 bounded; não é teto real do fornecedor. Reconciliar propertyQuota consumido/remanescente, considerar escopo diário/horário/projeto e categorias Core/Realtime independentes. Custo inesperado bloqueia próxima chamada. Quota desconhecida só permite probe mínimo explicitamente reservado após atestação do plano e baseline, nunca lote cego.",
+    "attestation": {
+      "planMaxAgeHours": 24,
+      "accountConsumptionMaxAgeMinutes": 60,
+      "ga4QuotaMaxAgeMinutes": 60,
+      "staleAction": "bloquear operação opcional afetada",
+      "bootstrap": "Uma leitura pequena e reservada de quota/conta após confirmação Free; nenhuma chamada quando o próprio plano é desconhecido."
+    },
+    "thresholds": {
+      "warn": 0.7,
+      "reduce": 0.85,
+      "suspend": 0.95
+    },
+    "ttlSeconds": {
+      "overview": 43200,
+      "gsc": 86400,
+      "studio": 86400,
+      "article": 43200,
+      "custom": 43200,
+      "realtime": 60,
+      "compatibility": 604800,
+      "briefing": 43200
+    },
+    "refreshMinimumSeconds": 3600,
+    "realtime": {
+      "onlyVisible": true,
+      "pollSeconds": 60,
+      "maxPerDay": 480,
+      "visibility": "document.visibilityState==='visible' AND route /inteligencia; abortController no hide/unmount; não prefetch em For You/Jarvis; cross-tab BroadcastChannel opcional, D1 é autoridade",
+      "quotaStop": "Ao atingir limite, mostrar pausa e próximo período; não continuar timer de retry em background."
+    },
+    "retry": {
+      "maxAttempts": 3,
+      "networkSeconds": [
+        60,
+        300,
+        1800
+      ],
+      "gsc429Seconds": 14400,
+      "ga4429Seconds": 3600,
+      "auth401403": "não retry automático; reautorizar",
+      "timeouts": "máx10s por relatório; sem repetir na mesma invocação",
+      "respectRetryAfter": true
+    },
+    "baselineEstimate": "Até80 core +40 GSC +480 realtime =600 leituras upstream/dia sob máximos locais, não previsão de tokens; D1 contabiliza middleware120/min, cache, lease e reserva inclusive polling. Ativação só se baseline agregado + reservas + margem couber nas franquias. Não reservar capacidade já destinada a sinopses/editorial/homologação.",
+    "forbidden": [
+      "fallback pago",
+      "recarga",
+      "upgrade",
+      "BigQuery export",
+      "novo D1",
+      "KV/R2 de apoio",
+      "AI embeddings",
+      "crawler irrestrito",
+      "traces novos",
+      "padrão fail-open"
+    ],
+    "additionalCostStatement": "R$0 adicional planejado. Sem nova franquia faturável, serviço ou inferência AI. Volume potencial cresce somente dentro das cotas Free atestadas. Não ativar job opcional se plano/medição/binding desconhecido."
+  },
+  "tests": {
+    "pureFixtures": [
+      "users non-additive across dates/pages",
+      "returning != total-new",
+      "CTR denominator0=>null",
+      "position weighted with same grain",
+      "host spoof subdomain and encoded slash",
+      "pt/en separated",
+      "unverified redirects/canonical excluded",
+      "unknown date prevents age normalization",
+      "zero vs suppressed",
+      "query-page only real joint rows",
+      "GSC timezone DST vs Rio Branco",
+      "custom90 inclusive, today partial",
+      "filter stale response sequencing",
+      "new article vs stable cohort",
+      "threshold boundaries all R01..R09"
+    ],
+    "integrationMocks": [
+      "snapshot expired with failed refresh",
+      "two concurrent claims/reservations",
+      "fencing after expired lease",
+      "metadata compatibility failure retains filter",
+      "quota counter missing/late",
+      "429 timeout restart day",
+      "GSC generation change",
+      "Studio hash change across cursor",
+      "classification human override CAS409",
+      "unknown measurement vs streamId",
+      "no paid fallback or AI call",
+      "newsletters commercialApi import",
+      "opportunities intake/receipts retention unchanged",
+      "editorial 08h context/HMAC/idempotent private drafts and manual publication"
+    ],
+    "ui": [
+      "320/390/1024/1440 dark/light",
+      "keyboard dialogs and focus return",
+      "reduced motion",
+      "one navigation entry and aliases",
+      "visible-only Realtime abort",
+      "empty states explicit",
+      "source period timestamp per panel",
+      "screenreader table alternate to SVG"
+    ],
+    "localCommands": [
+      "git diff --check",
+      "npm run typecheck",
+      "npm run web:typecheck",
+      "npm run db:migrate",
+      "npm test",
+      "npm run web:build",
+      "npm run test:ui"
+    ],
+    "dynamicReadOnlyChecks": [
+      "GA4 metadata and checkCompatibility for each resolved tuple",
+      "current eventName counts and custom dimension availability",
+      "GA4 numeric stream mapping and hostname exclusivity",
+      "effective Worker deployment/bindings/three crons",
+      "account-wide Free plan/quota baseline",
+      "Studio v1 projection complete and valid public links"
+    ],
+    "executionInPhase05A": "Somente validação documental; demais comandos são plano futuro."
+  },
+  "references": [
+    {
+      "id": "ga4_schema",
+      "url": "https://developers.google.com/analytics/devguides/reporting/data/v1/api-schema",
+      "checked": "2026-12-08"
+    },
+    {
+      "id": "ga4_compatibility",
+      "url": "https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/properties/checkCompatibility",
+      "checked": "2026-12-08"
+    },
+    {
+      "id": "ga4_realtime",
+      "url": "https://developers.google.com/analytics/devguides/reporting/data/v1/realtime-api-schema",
+      "checked": "2026-12-08"
+    },
+    {
+      "id": "ga4_realtime_method",
+      "url": "https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/properties/runRealtimeReport",
+      "checked": "2026-12-08"
+    },
+    {
+      "id": "ga4_quotas",
+      "url": "https://developers.google.com/analytics/devguides/reporting/data/v1/quotas",
+      "checked": "2026-12-08"
+    },
+    {
+      "id": "gsc_query",
+      "url": "https://developers.google.com/webmaster-tools/v1/searchanalytics/query",
+      "checked": "2026-12-08"
+    },
+    {
+      "id": "gsc_quotas",
+      "url": "https://developers.google.com/webmaster-tools/limits",
+      "checked": "2026-12-08"
+    },
+    {
+      "id": "cf_workers",
+      "url": "https://developers.cloudflare.com/workers/platform/pricing/",
+      "checked": "2026-12-08"
+    },
+    {
+      "id": "cf_d1",
+      "url": "https://developers.cloudflare.com/d1/platform/pricing/",
+      "checked": "2026-12-08"
+    },
+    {
+      "id": "cf_ai",
+      "url": "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+      "checked": "2026-12-08"
+    }
+  ],
+  "endpointErrors": {
+    "400": "payload malformado",
+    "401": "sessão ausente",
+    "403": "Origin/HMAC/permissão",
+    "404": "id desconhecido",
+    "409": "revision/hash concorrente",
+    "422": "filtro ou capacidade incompatível",
+    "429": "limite de requests/reserva; Retry-After",
+    "503": "dependência indisponível, sem incluir corpo upstream"
+  },
+  "queryTemplates": {
+    "ga4Core": {
+      "method": "POST",
+      "url": "https://analyticsdata.googleapis.com/v1beta/properties/560757639:runReport",
+      "requestDefaults": {
+        "dateRanges": [
+          {
+            "startDate": "$start",
+            "endDate": "$end"
+          }
+        ],
+        "dimensionFilter": {
+          "filter": {
+            "fieldName": "hostName",
+            "stringFilter": {
+              "matchType": "EXACT",
+              "value": "marioserafim.com.br",
+              "caseSensitive": false
+            }
+          }
+        },
+        "offset": 0,
+        "returnPropertyQuota": true
+      },
+      "filterComposition": "AND de hostname, filtro de escopo e filtros explícitos; orderBy asc de dimensões; builder tipado",
+      "compatibility": {
+        "method": "POST",
+        "url": "https://analyticsdata.googleapis.com/v1beta/properties/560757639:checkCompatibility",
+        "gate": "Checar a tupla completa e filtros; incompatível suspende somente a célula"
+      },
+      "pagination": {
+        "limit": 250,
+        "maxPages": 2,
+        "rowCountMustEqualReturned": true
+      },
+      "references": [
+        "ga4_schema",
+        "ga4_compatibility",
+        "ga4_quotas"
+      ]
+    },
+    "gsc": {
+      "method": "POST",
+      "url": "https://www.googleapis.com/webmasters/v3/sites/sc-domain%3Amarioserafim.com.br/searchAnalytics/query",
+      "requestDefaults": {
+        "startDate": "$start",
+        "endDate": "$end",
+        "type": "web",
+        "dataState": "final",
+        "aggregationType": "byPage",
+        "dimensionFilterGroups": [
+          {
+            "groupType": "and",
+            "filters": [
+              {
+                "dimension": "page",
+                "operator": "includingRegex",
+                "expression": "^https://marioserafim\\.com\\.br(?:/|$)"
+              }
+            ]
+          }
+        ],
+        "startRow": 0
+      },
+      "pagination": {
+        "rowLimit": 250,
+        "startRowStep": 250,
+        "maxPages": 2,
+        "complete": false,
+        "reason": "API expõe apenas linhas de topo e pode omitir linhas mesmo antes do limite"
+      },
+      "filterComposition": "AND de host, escopo, país e dispositivo; exigir responseAggregationType=byPage",
+      "references": [
+        "gsc_query",
+        "gsc_quotas"
+      ]
+    }
+  },
+  "requirements": [
+    {
+      "id": "audience",
+      "requirement": "Usuários, sessões, visualizações e engajamento",
+      "availability": "extension",
+      "condition": "Filtros novos e períodos além do cache legado requerem ampliação."
+    },
+    {
+      "id": "realtime",
+      "requirement": "Ativos nos últimos 30 minutos",
+      "availability": "conditioned",
+      "condition": "ID numérico do stream e exclusividade do portfólio não confirmados."
+    },
+    {
+      "id": "acquisition",
+      "requirement": "Origem/mídia, canais e páginas de entrada",
+      "availability": "extension",
+      "condition": "Consultar dimensões GA4 compatíveis."
+    },
+    {
+      "id": "geography",
+      "requirement": "País, cidade, dispositivo e idioma",
+      "availability": "extension",
+      "condition": "GSC não oferece cidade ou idioma."
+    },
+    {
+      "id": "articles",
+      "requirement": "Ranking, histórico, metadados e consultas",
+      "availability": "extension",
+      "condition": "Catálogo completo paginado e query-page."
+    },
+    {
+      "id": "topics",
+      "requirement": "Termômetro e C1–C4 revisável",
+      "availability": "extension",
+      "condition": "Exposição normalizada por artigo-dia, sem score inventado."
+    },
+    {
+      "id": "organic",
+      "requirement": "Cliques, impressões, CTR e posição",
+      "availability": "available",
+      "condition": "Snapshots existem; filtro de host/byPage deve ser ampliado."
+    },
+    {
+      "id": "keyword_matching",
+      "requirement": "Correspondência às 32 palavras-chave",
+      "availability": "extension",
+      "condition": "Projeção curada hospedada no Studio."
+    },
+    {
+      "id": "insights",
+      "requirement": "Regras, briefing e até três recomendações",
+      "availability": "extension",
+      "condition": "Motor determinístico com evidência rastreável."
+    },
+    {
+      "id": "jarvis",
+      "requirement": "Interpretação contextual",
+      "availability": "extension",
+      "condition": "Resolver nos dados calculados; sem chamada nova de AI."
+    },
+    {
+      "id": "autopilot",
+      "requirement": "Sinal secundário para pauta diária",
+      "availability": "extension",
+      "condition": "Usar corroboratedBrief somente se versão e brief coincidirem."
+    },
+    {
+      "id": "events",
+      "requirement": "Seis eventos comerciais",
+      "availability": "extension",
+      "condition": "Código local e teste interceptado existem; entrega GA4 pendente."
+    },
+    {
+      "id": "parameters",
+      "requirement": "Breakdown por parâmetros do evento",
+      "availability": "conditioned",
+      "condition": "Metadados da propriedade precisam confirmar dimensão custom."
+    },
+    {
+      "id": "missingEvents",
+      "requirement": "Instrumentação ausente",
+      "availability": "instrumentation",
+      "condition": "Se comprovado, registrar limitação sem inventar histórico."
+    },
+    {
+      "id": "sales",
+      "requirement": "Qualificação, propostas e vendas",
+      "availability": "conditioned",
+      "condition": "Exige registros comerciais reais."
+    },
+    {
+      "id": "productionCapacity",
+      "requirement": "Ampliação com custo R$0",
+      "availability": "conditioned",
+      "condition": "Plano e franquia atuais sem atestação autenticada."
+    }
+  ],
+  "schemaComposition": "schemas é documento JSON Schema Draft 2020-12 autossuficiente, validável como standalone; tipos gerados devem incluir campos estritos por domínio. Validar semântica de range, URL, filtros e host além do schema."
+}

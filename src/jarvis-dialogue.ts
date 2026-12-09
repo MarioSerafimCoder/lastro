@@ -24,6 +24,7 @@ import { answerDialogueAnalytics } from "./jarvis-analytics";
 import { ecosystemHealth } from "./health";
 import { searchOverview } from "./search-console";
 import type { Answer } from "../packages/contracts/jarvis";
+import { answerDialogueIntelligence } from "./jarvis-intelligence";
 
 export type Scope = { hash: string; expires: number; cookie?: string };
 const cookieName = "jarvis_dialogue";
@@ -249,6 +250,8 @@ async function execute(
       },
     };
   }
+  if (c.intent?.startsWith("intelligence."))
+    return { answer: await answerDialogueIntelligence(env, c) };
   if (
     c.intent === "analytics.total" ||
     c.intent === "articles.top" ||
