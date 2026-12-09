@@ -46,7 +46,10 @@ export default function Intelligence() {
       const response = await fetch("/api/intelligence/refresh", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filters: { days, scope, ...(customPeriodValid ? { start: customStart, end: customEnd } : {}) }, section }) });
       const value = await response.json();
       if (!response.ok) throw new Error(value?.error?.message ?? "Não foi possível solicitar atualização.");
-      setRefreshMessage(value.state === "conditioned" ? "Atualização suspensa: falta catálogo para este escopo." : value.state === "quota_blocked" ? "Atualização pausada: a franquia gratuita não está atestada." : value.state === "cached" ? "Os snapshots já estão atualizados dentro do intervalo de cache." : `Solicitação de ${section} registrada. A execução depende da reserva atômica de cota.`);
+      const sourceNames: Record<string, string> = { ga4: "GA4", gsc: "Search Console", studio: "Studio" };
+      const blocked = Array.isArray(value.blockedSources) ? [...new Set(value.blockedSources.map((item: any) => sourceNames[item?.source] ?? "uma fonte"))] : [];
+      const queued = Array.isArray(value.jobs) ? [...new Set(value.jobs.filter((item: any) => item?.state !== "cached").map((item: any) => sourceNames[item?.source] ?? "uma fonte"))] : [];
+      setRefreshMessage(value.state === "conditioned" ? "Atualização suspensa: falta catálogo para este escopo." : value.state === "partial" ? `Atualização parcial registrada para ${queued.join(", ") || "as fontes disponíveis"}. As fontes ${blocked.join(", ")} ficaram bloqueadas por falta de atestação.` : value.state === "quota_blocked" && blocked.length ? `Atualização pausada para ${blocked.join(", ")}: a franquia gratuita dessas fontes não está atestada.` : value.state === "quota_blocked" ? "Atualização pausada: a franquia gratuita não está atestada." : value.state === "cached" ? "Os snapshots já estão atualizados dentro do intervalo de cache." : `Solicitação de ${section} registrada. A execução depende da reserva atômica de cota.`);
     } catch (e) { setRefreshMessage(e instanceof Error ? e.message : "Atualização indisponível."); }
     finally { setRefreshing(false); }
   }

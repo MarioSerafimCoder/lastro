@@ -2,7 +2,7 @@ import type { Env } from "./env";
 import { readBounded } from "./connectors";
 import { analyticsAccessToken } from "./analytics";
 import { searchConsoleAccessToken } from "./search-console";
-import { loadGa4Compatibility, reserveIntelligenceQuota, saveGa4Compatibility } from "./intelligence-store";
+import { attestIntelligenceGa4Quota, loadGa4Compatibility, reserveIntelligenceQuota, saveGa4Compatibility } from "./intelligence-store";
 import { ApiFault } from "./errors";
 import { sha256 } from "./hash";
 
@@ -104,6 +104,8 @@ export async function runIntelligenceGa4(env: Env, queryId: string, range: DateR
     });
     if (!response.ok) { await response.body?.cancel(); return { state: response.status === 429 ? "quota_blocked" as const : "unavailable" as const, data: null, errorCode: response.status === 429 ? "provider_quota" : "ga4_unavailable" }; }
     const report = JSON.parse(await readBounded(response, 262144));
+    if (!await attestIntelligenceGa4Quota(env, report?.propertyQuota))
+      return { state: "quota_blocked" as const, data: null, errorCode: "ga4_quota_attestation_incomplete" };
     const limited = limitedState(report);
     if (limited) return { state: limited.state, data: null, errorCode: limited.reason };
     if (!validGaReport(report, template)) return { state: "error" as const, data: null, errorCode: "ga4_schema_mismatch" };

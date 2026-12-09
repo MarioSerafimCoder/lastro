@@ -265,24 +265,34 @@ export async function refreshIntelligence(env: Env, raw: unknown, section: "over
   const needs = new Map<string, number>();
   const compatibility = new Map<Query, boolean | null>();
   const compatibilityChecked = new Set<Query>();
+  const blockedSources = new Map<Source, string>();
+  const candidates: typeof todo = [];
   for (const item of todo) {
     const resource = item.source === "ga4" ? "ga4_core" : item.source === "gsc" ? "gsc" : "studio_catalogue";
     if (item.source === "ga4") {
       let known = compatibility.get(item.query);
       if (known === undefined) { known = await ga4CompatibilityState(env, item.query, now); compatibility.set(item.query, known); }
-      if (known === false) return { state: "conditioned", reason: "ga4_incompatible", jobs: [] };
+      if (known === false) { blockedSources.set(item.source, "ga4_incompatible"); continue; }
       needs.set(resource, (needs.get(resource) ?? 0) + 500 + (known === null && !compatibilityChecked.has(item.query) ? 500 : 0));
       compatibilityChecked.add(item.query);
     } else needs.set(resource, (needs.get(resource) ?? 0) + 1);
+    candidates.push(item);
   }
+  const readyResources = new Set<string>();
   for (const [resource, units] of needs) {
-    if (!await intelligenceQuotaAvailable(env, resource as "ga4_core" | "gsc" | "studio_catalogue", units, now))
-      return { state: "quota_blocked", reason: "budget_unattested", jobs: [] };
+    if (await intelligenceQuotaAvailable(env, resource as "ga4_core" | "gsc" | "studio_catalogue", units, now)) readyResources.add(resource);
+    else blockedSources.set(resource === "ga4_core" ? "ga4" : resource === "gsc" ? "gsc" : "studio", "budget_unattested");
   }
-  for (const { source, query, range, hash } of todo)
+  const runnable = candidates.filter((item) => readyResources.has(item.source === "ga4" ? "ga4_core" : item.source === "gsc" ? "gsc" : "studio_catalogue"));
+  for (const { source, query, range, hash } of runnable)
     jobs.push({ source, ...(await enqueueIntelligenceJob(env, source, query, hash, { filters, range, query, cursor: null }, now)) });
   if (!todo.length) return { state: "cached", reason: "snapshots_fresh", jobs };
-  return { state: "pending", jobs };
+  const blocked = [...blockedSources].map(([source, reason]) => ({ source, reason }));
+  if (!runnable.length) {
+    const incompatibleOnly = blocked.length > 0 && blocked.every((item) => item.reason === "ga4_incompatible");
+    return { state: incompatibleOnly ? "conditioned" : "quota_blocked", reason: incompatibleOnly ? "ga4_incompatible" : "budget_unattested", jobs, blockedSources: blocked };
+  }
+  return { state: blocked.length ? "partial" : "pending", jobs, blockedSources: blocked };
 }
 
 /** Runs at most one bounded queued report, only after a D1 quota attestation exists. */

@@ -34,6 +34,21 @@ export async function reserveIntelligenceQuota(env: Env, resource: "ga4_core" | 
   return row !== null;
 }
 
+/** Refreshes the GA4 attestation only from a complete provider quota response. */
+export async function attestIntelligenceGa4Quota(env: Env, quota: unknown, at = Date.now()) {
+  const value = quota && typeof quota === "object" ? quota as Record<string, any> : null;
+  const required = ["tokensPerDay", "tokensPerHour", "tokensPerProjectPerHour"];
+  const statuses = required.map((key) => value?.[key]);
+  const valid = value !== null && statuses.every((item) => Number.isSafeInteger(item?.remaining) && item.remaining >= 1000) &&
+    Number.isSafeInteger(value?.concurrentRequests?.remaining) && value.concurrentRequests.remaining >= 1 &&
+    Number.isSafeInteger(value?.serverErrorsPerProjectPerHour?.remaining) && value.serverErrorsPerProjectPerHour.remaining >= 2;
+  const result = await stmt(env.DB,
+    `UPDATE intelligence_budget SET blocked=?,verified_until=?
+     WHERE resource='ga4_core' AND window_start=? RETURNING resource`,
+    valid ? 0 : 1, valid ? at + 60 * 60 * 1000 : at, windowStart(at)).first();
+  return valid && result !== null;
+}
+
 export async function intelligenceQuotaAvailable(env: Env, resource: "ga4_core" | "gsc" | "ga4_realtime" | "studio_catalogue", units: number, at = Date.now()) {
   if (!Number.isInteger(units) || units < 1) return false;
   const row = await first<{ available: number }>(env.DB,
