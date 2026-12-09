@@ -234,12 +234,20 @@
     "exclusive authorized GA4 stream for Realtime"
   ],
   "deployment": {
-    "productionMigration": false,
+    "productionMigration": true,
     "activation": false,
-    "deploy": false,
+    "deploy": true,
     "push": true,
     "lastroMainSha": "fc589fa8241bc478068a4d986dac5c0a6d28eec5",
     "studioMainSha": "84e6e5ae4c5045d88c8b4c3f6ddf9bea04242297",
+    "lastroVersionId": "e1d41b40-b6ee-4110-a3cf-aca3e74e1fdd",
+    "studioVersionId": "865d4aa3-c69f-419a-aaf9-866be309c006",
+    "lastroCronUpdate": "blocked_workers_free_account_limit_5",
+    "verifiedHttp": {
+      "lastroRoot": 200,
+      "lastroHealth": 200,
+      "studioRoot": 200
+    },
     "phase05Complete": false
   }
 }
