@@ -42,6 +42,19 @@ export async function intelligenceQuotaAvailable(env: Env, resource: "ga4_core" 
   return row !== null;
 }
 
+export async function loadGa4Compatibility(env: Env, queryId: string, requestHash: string, at = Date.now()): Promise<boolean | null> {
+  const row = await first<{ compatible: number }>(env.DB,
+    "SELECT compatible FROM intelligence_ga4_compatibility WHERE query_id=? AND request_hash=? AND expires_at>=?",
+    queryId, requestHash, at);
+  return row ? row.compatible === 1 : null;
+}
+export async function saveGa4Compatibility(env: Env, queryId: string, requestHash: string, compatible: boolean, at = Date.now()) {
+  return stmt(env.DB,
+    `INSERT INTO intelligence_ga4_compatibility(query_id,request_hash,compatible,checked_at,expires_at) VALUES(?,?,?,?,?)
+     ON CONFLICT(query_id,request_hash) DO UPDATE SET compatible=excluded.compatible,checked_at=excluded.checked_at,expires_at=excluded.expires_at`,
+    queryId, requestHash, compatible ? 1 : 0, at, at + 24 * 60 * 60 * 1000).run();
+}
+
 export async function enqueueIntelligenceJob(env: Env, source: "ga4" | "gsc" | "studio", queryId: string, filterHash: string, payload: unknown, at = Date.now()) {
   if (queryId.length > 80 || filterHash.length > 128) throw new Error("invalid_intelligence_job");
   const json = JSON.stringify(payload);

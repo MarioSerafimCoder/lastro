@@ -1794,7 +1794,7 @@ for (const width of [1280, 390])
     await page.goto("/oportunidades");
     await expect(page).toHaveURL(/\/inteligencia#conversao$/);
     await expect(page.getByRole("heading", { name: "Conversão" })).toBeVisible();
-    const records = await page.evaluate(async () => (await fetch("/api/opportunities")).json());
+    const records = await page.evaluate(async () => (await fetch("/api/opportunities")).json()) as { items: unknown[] };
     expect(records.items).toHaveLength(1);
     await expect(page.getByText("Contato sintético")).toHaveCount(0);
     expect(
@@ -2644,23 +2644,37 @@ test("Busca única no topo abre resultados no Radar sem controles de filtro", as
   ).toBe(true);
 });
 
-test("Fase 05B: Inteligência consolida navegação, estados e alias em desktop/mobile", async ({ page }) => {
+test("Fase 05C: Inteligência apresenta evidência sintética, revisão humana e alias em desktop/mobile", async ({ page }) => {
   await mockApi(page);
+  const syntheticInsight = {
+    id: "R01:ga4:fixture", ruleId: "R01", ruleVersion: "rules-1", maturity: "initial",
+    evidenceIds: ["ga4:fixture", "ga4:fixture:totals"],
+    periods: [{ start: "2026-11-30", end: "2026-12-06", timeZone: "America/Rio_Branco" }, { start: "2026-11-23", end: "2026-11-29", timeZone: "America/Rio_Branco" }],
+    changed: "+50 sessões · 33,3%", interpretation: "As sessões cresceram acima do limiar definido para a janela comparada.",
+    action: "Revise páginas e canais do período para localizar o contexto do aumento.",
+    limitations: ["A variação é descritiva e não demonstra causalidade."], articleIds: [], keywordIds: [], briefId: null,
+    evidence: { snapshotIds: ["ga4:fixture", "ga4:fixture:totals"], rowKeys: ["ga4:fixture:totals"],
+      values: { current: 200, previous: 150, absoluteDelta: 50, relativeDelta: 0.3333 }, denominators: { previous: 150 },
+      effectivePeriods: [{ start: "2026-11-30", end: "2026-12-06", timeZone: "America/Rio_Branco" }, { start: "2026-11-23", end: "2026-11-29", timeZone: "America/Rio_Branco" }],
+      filters: { scope: "all", hostName: "marioserafim.com.br" }, strategyVersion: "fixture-strategy-v1",
+      coverage: [{ id: "ga4:fixture", source: "ga4", state: "available", complete: true, truncated: false, privacy: false, sampled: false, rowCount: 1, returnedRows: 1, timeZone: "America/Rio_Branco", limitations: [] }] },
+  };
   await page.route("**/api/intelligence/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/decision") && route.request().method() === "POST") return route.fulfill({ json: { id: syntheticInsight.id, revision: 1, action: route.request().postDataJSON().action, decided_at: Date.now() } });
     if (path.endsWith("/overview")) return route.fulfill({ json: {
       version: "intelligence-1.0", generatedAt: "2026-12-09T12:00:00.000Z", filters: { days: 28, scope: "all" },
       sources: { ga4: { state: "available", stale: false }, gsc: { state: "available", stale: false }, studio: { state: "available", stale: false } },
       metrics: [
-        { id: "active_users", value: 128, state: "available" }, { id: "sessions", value: 174, state: "available" },
+        { id: "active_users", value: 128, state: "available" }, { id: "sessions", value: 200, state: "available" },
         { id: "views", value: 246, state: "available" }, { id: "engagement_rate", value: 0.52, state: "available" },
         { id: "search_clicks", value: 39, state: "available" }, { id: "generate_lead", value: null, state: "conditioned" },
-      ], insights: [], realtime: { state: "conditioned", reason: "stream_not_verified" },
+      ], insights: [syntheticInsight], realtime: { state: "conditioned", reason: "stream_not_verified" },
     } });
-    if (path.endsWith("/content")) return route.fulfill({ json: { state: "insufficient", items: [{ id: "blog:fixture", title: "Como uma identidade visual continua útil", category: "identidade-visual", status: "published", canonicalVerified: false }], coverage: { complete: false } } });
+    if (path.endsWith("/content")) return route.fulfill({ json: { state: "insufficient", items: [{ id: "blog:fixture", title: "Como uma identidade visual continua útil", category: "identidade-visual", status: "published", canonicalVerified: false, sourceRevision: "synthetic-v1", classification: { revision: 0, cluster: "C1", topicId: null }, metrics: null, metricsState: "conditioned" }], coverage: { complete: false }, metricSource: { state: "conditioned", effective: null, coverage: { sourceTimeZone: "America/Rio_Branco" } } } });
     if (path.endsWith("/search")) return route.fulfill({ json: { state: "pending", aggregation: "byPage", data: null } });
     if (path.endsWith("/conversions")) return route.fulfill({ json: { state: "conditioned", events: ["service_view","contact_click","whatsapp_click","form_start","generate_lead","blog_to_service"].map((name) => ({ name, value: null, state: "conditioned", reason: "fixture" })) } });
-    if (path.endsWith("/insights")) return route.fulfill({ json: { state: "insufficient", items: [] } });
+    if (path.endsWith("/insights")) return route.fulfill({ json: { state: "available", items: [syntheticInsight], decisions: {} } });
     return route.fulfill({ status: 404, json: { error: { message: "fixture route missing" } } });
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -2671,10 +2685,16 @@ test("Fase 05B: Inteligência consolida navegação, estados e alias em desktop/
   await expect(page.getByRole("button", { name: "Analytics", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Oportunidades", exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Conteúdo e interesses" })).toBeVisible();
-  await expect(page.getByText("URL pública não verificada")).toBeVisible();
+  await expect(page.getByText(/Métricas condicionadas: canonical público não verificado/)).toBeVisible();
   await page.evaluate(() => { const main = document.querySelector("main#main"); if (main) main.scrollTop = 0; });
   await mkdir(".wrangler/intelligence-preview", { recursive: true });
   await page.screenshot({ path: ".wrangler/intelligence-preview/desktop-fixture.png", animations: "disabled" });
+  await page.getByRole("link", { name: "Inteligência estratégica" }).click();
+  await page.getByText("Ver evidências reproduzíveis").click();
+  await expect(page.getByText(/ga4:fixture, ga4:fixture:totals/)).toBeVisible();
+  await page.getByRole("button", { name: "Registrar como aceita" }).click();
+  await expect(page.getByText("Decisão registrada: aceita · revisão 1")).toBeVisible();
+  await page.screenshot({ path: ".wrangler/intelligence-preview/desktop-evidence-fixture.png", animations: "disabled" });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator(".intelligence")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

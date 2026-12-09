@@ -175,7 +175,8 @@ import { createPackage, generatePrompt } from "./research";
 import { normalizeCandidate, folded } from "./normalize";
 import { evaluate, prefilter, matchedTopics } from "./quality";
 import { intelligenceFiltersSchema, classificationInputSchema, insightDecisionSchema } from "../packages/contracts/intelligence";
-import { intelligenceConversions, intelligenceOverview, intelligenceSearch, refreshIntelligence } from "./intelligence";
+import { intelligenceConversions, intelligenceOverview, intelligenceSearch, readIntelligenceSource, refreshIntelligence } from "./intelligence";
+import { loadIntelligenceCatalogue } from "./intelligence-catalogue";
 import { runIntelligenceRealtime } from "./intelligence-sources";
 import { scheduleIntelligence } from "./intelligence";
 import { first as intelligenceFirst, rows as intelligenceRows, stmt as intelligenceStmt } from "./db";
@@ -481,44 +482,49 @@ app.get("/api/intelligence/overview", async (c) =>
 app.get("/api/intelligence/insights", async (c) => {
   const overview = await intelligenceOverview(c.env, intelligenceFilters(c.req.query()));
   const state = overview.insights.length ? "available" : [overview.sources.ga4.state, overview.sources.gsc.state].includes("quota_blocked") ? "quota_blocked" : "insufficient";
-  return c.json({ version: "intelligence-1.0", state, items: overview.insights, explanation: "São exibidos somente insights calculados a partir de snapshots compatíveis." });
+  const decisions = await Promise.all(overview.insights.map(async (item: any) => {
+    const row = await intelligenceFirst<{ revision: number; action: string; reason: string; decided_at: number }>(c.env.DB,
+      "SELECT revision,action,reason,decided_at FROM intelligence_insight_decisions WHERE insight_id=? ORDER BY revision DESC LIMIT 1", item.id);
+    return row ? [item.id, row] as const : null;
+  }));
+  return c.json({ version: "intelligence-1.0", state, items: overview.insights, decisions: Object.fromEntries(decisions.filter((item): item is readonly [string, { revision: number; action: string; reason: string; decided_at: number }] => !!item)), explanation: "São exibidos somente insights calculados a partir de snapshots compatíveis." });
 });
-async function intelligenceCatalogue(env: Env) {
-  const cached = await intelligenceRows<{ body_json: string; fetched_at: number }>(env.DB, "SELECT body_json,fetched_at FROM analytics_cache WHERE id LIKE 'intel:v1:studio:studio_context:%' AND error IS NULL ORDER BY fetched_at DESC LIMIT 200");
-  const groups = new Map<string, Array<{ data: any; fetchedAt: number }>>();
-  for (const row of cached) {
-    try {
-      const data = JSON.parse(row.body_json)?.data;
-      if (data?.version !== "studio-intelligence-1.0" || typeof data.contentHash !== "string" || !Array.isArray(data.articles)) continue;
-      const group = groups.get(data.contentHash) ?? [];
-      group.push({ data, fetchedAt: row.fetched_at }); groups.set(data.contentHash, group);
-    } catch { /* invalid cached projections are ignored */ }
-  }
-  const selected = [...groups.values()].sort((a, b) => Math.max(...b.map((item) => item.fetchedAt)) - Math.max(...a.map((item) => item.fetchedAt)))[0] ?? [];
-  const unique = new Map<string, any>();
-  for (const page of selected) for (const article of page.data.articles) if (article && typeof article.id === "string") unique.set(article.id, article);
-  const pages = [...selected].sort((a, b) => a.fetchedAt - b.fetchedAt);
-  const terminal = pages.find((item) => item.data.coverage?.complete) ?? pages.at(-1);
-  const strategy = pages.find((item) => item.data.strategy)?.data.strategy ?? null;
-  return {
-    articles: [...unique.values()].slice(0, 500), strategy,
-    nextCursor: terminal?.data.nextCursor ?? null,
-    coverage: { complete: pages.some((item) => item.data.coverage?.complete) && !pages.some((item) => item.data.coverage?.truncated), truncated: pages.some((item) => item.data.coverage?.truncated), returnedRows: unique.size, totalKnown: terminal?.data.coverage?.totalKnown ?? null, canonicalLinksVerified: false },
-    fetchedAt: pages.length ? new Date(Math.max(...pages.map((item) => item.fetchedAt))).toISOString() : null,
-  };
-}
 app.get("/api/intelligence/content", async (c) => {
   const filters = intelligenceFilters(c.req.query());
-  const data = await intelligenceCatalogue(c.env);
+  const data = await loadIntelligenceCatalogue(c.env);
   const articles = data.articles;
-  const items = articles.filter((article: any) => article.status === "published").slice(0, 10);
+  const pageSnapshot = await readIntelligenceSource(c.env, "ga4", "ga_pages", filters);
+  const dataRows = Array.isArray((pageSnapshot.data as any)?.rows) ? (pageSnapshot.data as any).rows : [];
+  const dimensions = (pageSnapshot.data as any)?.dimensionHeaders ?? [], metricsHeaders = (pageSnapshot.data as any)?.metricHeaders ?? [];
+  const dimensionIndex = (name: string) => dimensions.findIndex((item: any) => item?.name === name);
+  const metricIndex = (name: string) => metricsHeaders.findIndex((item: any) => item?.name === name);
+  const viewsIndex = metricIndex("screenPageViews"), usersIndex = metricIndex("activeUsers");
+  const pageMetricMap = new Map<string, { views: number; activeUsers: number; rowKey: string }>();
+  for (const [index, row] of dataRows.entries()) {
+    const host = row.dimensionValues?.[dimensionIndex("hostName")]?.value, path = row.dimensionValues?.[dimensionIndex("pagePath")]?.value;
+    if (host !== "marioserafim.com.br" || typeof path !== "string" || !path.startsWith("/") || path.includes("?") || path.includes("#")) continue;
+    try {
+      const url = new URL(path, "https://marioserafim.com.br");
+      if (url.origin !== "https://marioserafim.com.br" || url.pathname !== path) continue;
+      pageMetricMap.set(`${url.origin}${url.pathname}`, { views: Number(row.metricValues?.[viewsIndex]?.value) || 0, activeUsers: usersIndex < 0 ? 0 : Number(row.metricValues?.[usersIndex]?.value) || 0, rowKey: `${pageSnapshot.snapshotId}:row:${index}` });
+    } catch { /* malformed paths do not match published catalogue pages */ }
+  }
+  const items = articles.filter((article: any) => article.status === "published").map((article: any) => {
+    const verified = article.canonicalVerified === true && typeof article.canonicalUrl === "string" && article.canonicalUrl === article.pageKey;
+    return { ...article, metrics: verified ? pageMetricMap.get(article.pageKey) ?? null : null,
+      metricsState: verified ? pageSnapshot.state : "conditioned" };
+  });
+  const ranking = [...items].filter((item: any) => item.metrics).sort((a: any, b: any) => b.metrics.views - a.metrics.views).slice(0, 10);
   const classifications = await intelligenceRows<{ page_id: string; revision: number; cluster: string | null; topic_id: string | null }>(c.env.DB,
     `SELECT c.page_id,c.revision,c.cluster,c.topic_id FROM intelligence_classifications c
      JOIN (SELECT page_id,MAX(revision) revision FROM intelligence_classifications GROUP BY page_id) latest
        ON latest.page_id=c.page_id AND latest.revision=c.revision`);
   const byPage = new Map(classifications.map((item) => [item.page_id, { revision: item.revision, cluster: item.cluster, topicId: item.topic_id }]));
-  const projected = items.map((article: any) => ({ ...article, classification: byPage.get(article.id) ?? { revision: 0, cluster: article.cluster ?? null, topicId: null } }));
-  return c.json({ state: filters.scope !== "all" ? "conditioned" : data.coverage.complete ? "available" : items.length ? "insufficient" : "pending", items: projected, strategy: data.strategy, nextCursor: data.nextCursor, coverage: data.coverage, fetchedAt: data.fetchedAt, limitation: "Sem canonical verificada, não associar páginas às métricas." });
+  const projected = items.slice(0, 50).map((article: any) => ({ ...article, classification: byPage.get(article.id) ?? { revision: 0, cluster: article.cluster ?? null, topicId: null } }));
+  return c.json({ state: filters.scope !== "all" ? "conditioned" : data.coverage.complete ? "available" : items.length ? "insufficient" : "pending", items: projected,
+    ranking, metricSource: { state: pageSnapshot.state, snapshotId: pageSnapshot.snapshotId, effective: pageSnapshot.effective, fetchedAt: pageSnapshot.fetchedAt, coverage: pageSnapshot.coverage },
+    strategy: data.strategy, nextCursor: data.nextCursor, coverage: data.coverage, fetchedAt: data.fetchedAt,
+    limitation: "Apenas URLs canônicas publicadas e verificadas são associadas aos relatórios GA4. O catálogo atual ainda não fornece essas URLs." });
 });
 app.get("/api/intelligence/search", async (c) =>
   c.json(await intelligenceSearch(c.env, intelligenceFilters(c.req.query()))),
@@ -529,7 +535,7 @@ app.get("/api/intelligence/conversions", async (c) =>
 app.get("/api/intelligence/articles/:id", async (c) => {
   const row = await intelligenceFirst<{ id: string; page_key: string; metadata_json: string }>(c.env.DB, "SELECT id,page_key,metadata_json FROM intelligence_pages WHERE id=?", c.req.param("id"));
   if (row) return c.json({ id: row.id, pageKey: row.page_key, metadata: JSON.parse(row.metadata_json), classification: await intelligenceFirst(c.env.DB, "SELECT * FROM intelligence_classifications WHERE page_id=? ORDER BY revision DESC LIMIT 1", row.id), state: "insufficient" });
-  const catalogue = await intelligenceCatalogue(c.env);
+  const catalogue = await loadIntelligenceCatalogue(c.env);
   const article = catalogue.articles.find((item: any) => item.id === c.req.param("id"));
   if (article) return c.json({ ...article, classification: null, state: article.canonicalVerified ? "pending" : "conditioned" });
   throw new ApiFault(404, "not_found", "Artigo não encontrado no catálogo de inteligência.");
@@ -540,7 +546,7 @@ app.put("/api/intelligence/articles/:id/classification", async (c) => {
   const pageId = c.req.param("id");
   let page = await intelligenceFirst<{ id: string; metadata_json: string }>(c.env.DB, "SELECT id,metadata_json FROM intelligence_pages WHERE id=?", pageId);
   if (!page) {
-    const article = (await intelligenceCatalogue(c.env)).articles.find((item: any) => item.id === pageId);
+    const article = (await loadIntelligenceCatalogue(c.env)).articles.find((item: any) => item.id === pageId);
     if (!article) throw new ApiFault(404, "not_found", "Página não encontrada no catálogo.");
     if (article.sourceRevision !== input.originVersion) throw new ApiFault(409, "revision_conflict", "O artigo mudou; atualize o catálogo antes de classificar.");
     await intelligenceStmt(c.env.DB, "INSERT OR IGNORE INTO intelligence_pages(id,page_key,content_id,scope,locale,status,source_revision,metadata_json,synced_at) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -565,11 +571,15 @@ app.put("/api/intelligence/articles/:id/classification", async (c) => {
 app.post("/api/intelligence/insights/:id/decision", async (c) => {
   if (c.req.header("Origin") !== new URL(c.req.url).origin) throw new ApiFault(403, "origin_forbidden", "Origem não autorizada.");
   const input = await json(c, insightDecisionSchema);
-  const row = await intelligenceFirst<{ revision: number }>(c.env.DB, "SELECT COALESCE(MAX(revision),0) revision FROM intelligence_insight_decisions WHERE insight_id=?", c.req.param("id"));
-  if ((row?.revision ?? 0) !== input.expectedRevision) throw new ApiFault(409, "revision_conflict", "A recomendação já foi atualizada.");
   const revision = input.expectedRevision + 1;
-  await intelligenceStmt(c.env.DB, "INSERT INTO intelligence_insight_decisions(insight_id,revision,action,reason,decided_at) VALUES(?,?,?,?,?)", c.req.param("id"), revision, input.action, input.reason, Date.now()).run();
-  return c.json({ id: c.req.param("id"), revision, action: input.action });
+  const row = await intelligenceStmt(c.env.DB,
+    `INSERT INTO intelligence_insight_decisions(insight_id,revision,action,reason,decided_at)
+     SELECT ?,?, ?,?,? WHERE COALESCE((SELECT MAX(revision) FROM intelligence_insight_decisions WHERE insight_id=?),0)=?
+     RETURNING insight_id,revision,action,reason,decided_at`,
+    c.req.param("id"), revision, input.action, input.reason, Date.now(), c.req.param("id"), input.expectedRevision,
+  ).first();
+  if (!row) throw new ApiFault(409, "revision_conflict", "A recomendação já foi atualizada.");
+  return c.json({ id: c.req.param("id"), ...row });
 });
 app.post("/api/intelligence/refresh", bodyLimit({ maxSize: 4096 }), async (c) => {
   if (c.req.header("Origin") !== new URL(c.req.url).origin) throw new ApiFault(403, "origin_forbidden", "Origem não autorizada.");

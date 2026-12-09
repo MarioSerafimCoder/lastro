@@ -46,9 +46,11 @@ test("R06 conta eventos isolados e evita linguagem de funil", () => {
   assert.match(insights[0].limitations.join(" "), /vendas/);
   assert.equal(rankEditorialRecommendations(insights, 99).length, 1);
   const lead = deriveIntelligenceInsights({ measures: [{ metric: "eventCount", current: 1, currentDays: 1, previous: null, evidenceId: "lead:a", source: "ga4", label: "generate_lead" }], currentPeriod: { start: "2026-11-01", end: "2026-11-28" }, previousPeriod: { start: "2026-10-04", end: "2026-10-31" } });
-  assert.equal(lead.length, 1);
-  assert.match(lead[0].interpretation, /não verifica um recibo/);
-  assert.match(lead[0].limitations[0], /não valida recibos/);
+  assert.equal(lead.length, 0, "eventCount alone is not a confirmed form receipt");
+  const confirmedLead = deriveIntelligenceInsights({ measures: [{ metric: "eventCount", current: 1, currentDays: 1, previous: null, evidenceId: "lead:a", source: "ga4", label: "generate_lead", receiptConfirmed: true }], currentPeriod: { start: "2026-11-01", end: "2026-11-28" }, previousPeriod: { start: "2026-10-04", end: "2026-10-31" } });
+  assert.equal(confirmedLead.length, 1);
+  assert.match(confirmedLead[0].interpretation, /recibo/);
+  assert.match(confirmedLead[0].limitations[0], /não identificam pessoas/);
 });
 
 test("R01 usa janela nativa de 7 dias e R06 somente 28 dias; períodos customizados não acionam regras", () => {

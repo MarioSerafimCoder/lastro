@@ -5,7 +5,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { migrationStatements } from "./migration-statements";
 import { app } from "../src/index";
 import { runIntelligenceGa4 } from "../src/intelligence-sources";
-import { intelligenceOverview, scheduleIntelligence } from "../src/intelligence";
+import { intelligenceOverview, refreshIntelligence, scheduleIntelligence } from "../src/intelligence";
 import { sha256 } from "../src/hash";
 import { answerDialogueIntelligence } from "../src/jarvis-intelligence";
 import { newDialogue } from "../packages/contracts/jarvis-machine";
@@ -25,6 +25,7 @@ beforeEach(async () => {
   await env.DB.prepare("DELETE FROM intelligence_pages").run();
   await env.DB.prepare("DELETE FROM intelligence_classifications").run();
   await env.DB.prepare("DELETE FROM intelligence_insight_decisions").run();
+  await env.DB.prepare("DELETE FROM intelligence_ga4_compatibility").run();
   await env.DB.prepare("DELETE FROM analytics_cache WHERE id LIKE 'intel:v1:%'").run();
 });
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -64,9 +65,9 @@ test("refresh bloqueia sem atestação e não grava jobs nem chama Google ou Stu
   assert.equal(calls, 0);
 });
 
-test("refresh só grava jobs após atestação para todas as fontes planejadas", async () => {
+test("refresh reserva compatibilidade uma vez por tuple e só grava jobs após atestação para todas as fontes planejadas", async () => {
   const now = Date.now(), day = new Date(now).toISOString().slice(0, 10), verifiedUntil = now + 60000;
-  await env.DB.prepare("INSERT INTO intelligence_budget VALUES('ga4_core',?,0,1000,?,0),('gsc',?,0,2,?,0),('studio_catalogue',?,0,1,?,0)")
+  await env.DB.prepare("INSERT INTO intelligence_budget VALUES('ga4_core',?,0,1500,?,0),('gsc',?,0,2,?,0),('studio_catalogue',?,0,1,?,0)")
     .bind(day, verifiedUntil, day, verifiedUntil, day, verifiedUntil).run();
   const result = await (await app.request("http://127.0.0.1:8787/api/intelligence/refresh", {
     method: "POST", headers: { ...auth, Origin: "http://127.0.0.1:8787", "Content-Type": "application/json" },
@@ -78,12 +79,72 @@ test("refresh só grava jobs após atestação para todas as fontes planejadas",
   assert.equal(reserved?.amount, 0);
 });
 
+test("refresh fails closed when unique GA4 compatibility plus report reservations exceed the attested limit", async () => {
+  const now = Date.now(), day = new Date(now).toISOString().slice(0, 10), verifiedUntil = now + 60000;
+  await env.DB.prepare("INSERT INTO intelligence_budget VALUES('ga4_core',?,0,1499,?,0),('gsc',?,0,2,?,0),('studio_catalogue',?,0,1,?,0)")
+    .bind(day, verifiedUntil, day, verifiedUntil, day, verifiedUntil).run();
+  const result = await refreshIntelligence(env, { days: 28, scope: "all" }, "overview", now);
+  assert.equal(result.state, "quota_blocked");
+  assert.equal(result.jobs.length, 0);
+  const jobs = await env.DB.prepare("SELECT COUNT(*) count FROM intelligence_jobs").first<{ count: number }>();
+  assert.equal(jobs?.count, 0);
+});
+
 test("GA4 adapter reserves before OAuth and fails closed without current attestation", async () => {
   let calls = 0; globalThis.fetch = async () => { calls++; throw new Error("unexpected fetch"); };
   const result = await runIntelligenceGa4(env, "ga_overview", { start: "2026-11-01", end: "2026-11-28" });
   assert.equal(result.state, "quota_blocked");
   assert.equal(result.errorCode, "budget_unattested");
   assert.equal(calls, 0);
+});
+
+test("GA4 checks the exact compatible tuple before runReport and caches the answer", async () => {
+  const now = Date.now();
+  await env.DB.prepare("INSERT INTO intelligence_budget VALUES('ga4_core',?,0,1000,?,0)").bind(new Date(now).toISOString().slice(0, 10), now + 60000).run();
+  const testEnv = { ...env, GOOGLE_OAUTH_CLIENT_ID: "fixture", GOOGLE_OAUTH_CLIENT_SECRET: "fixture", GA4_REFRESH_TOKEN: "fixture" } as Env;
+  const requests: Array<{ url: string; body?: any }> = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input); let body: any;
+    try { body = JSON.parse(String(init?.body)); } catch { body = undefined; }
+    requests.push({ url, body });
+    if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "fixture-token" });
+    if (url.endsWith(":checkCompatibility")) return Response.json({
+      dimensionCompatibilities: body.dimensions.map((item: any) => ({ dimensionMetadata: { apiName: item.name }, compatibility: "COMPATIBLE" })),
+      metricCompatibilities: body.metrics.map((item: any) => ({ metricMetadata: { apiName: item.name }, compatibility: "COMPATIBLE" })),
+    });
+    const dimensions = body.dimensions.map((item: any) => ({ name: item.name }));
+    const metrics = body.metrics.map((item: any) => ({ name: item.name }));
+    return Response.json({ dimensionHeaders: dimensions, metricHeaders: metrics, rows: [{ dimensionValues: dimensions.map(() => ({ value: "" })), metricValues: metrics.map(() => ({ value: "1" })) }] });
+  };
+  const result = await runIntelligenceGa4(testEnv, "ga_overview", { start: "2026-11-01", end: "2026-11-28" });
+  assert.equal(result.state, "available");
+  assert.equal(requests.length, 3);
+  assert.ok(requests[1].url.endsWith(":checkCompatibility"));
+  assert.ok(requests[2].url.endsWith(":runReport"));
+  assert.deepEqual(requests[1].body.metrics, requests[2].body.metrics);
+  assert.deepEqual(requests[1].body.dimensionFilter, requests[2].body.dimensionFilter);
+  const reserved = await env.DB.prepare("SELECT reserved FROM intelligence_budget WHERE resource='ga4_core'").first<{ reserved: number }>();
+  assert.equal(reserved?.reserved, 1000);
+});
+
+test("GA4 compatibility unknown/incompatible fails closed before runReport", async () => {
+  const now = Date.now();
+  await env.DB.prepare("INSERT INTO intelligence_budget VALUES('ga4_core',?,0,1000,?,0)").bind(new Date(now).toISOString().slice(0, 10), now + 60000).run();
+  const testEnv = { ...env, GOOGLE_OAUTH_CLIENT_ID: "fixture", GOOGLE_OAUTH_CLIENT_SECRET: "fixture", GA4_REFRESH_TOKEN: "fixture" } as Env;
+  let reports = 0;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "fixture-token" });
+    if (url.endsWith(":runReport")) { reports++; return Response.json({}); }
+    const body = JSON.parse(String(init?.body));
+    return Response.json({ dimensionCompatibilities: body.dimensions.map((item: any) => ({ dimensionMetadata: { apiName: item.name }, compatibility: "COMPATIBLE" })), metricCompatibilities: body.metrics.map((item: any, index: number) => ({ metricMetadata: { apiName: item.name }, compatibility: index === 0 ? "INCOMPATIBLE" : "COMPATIBLE" })) });
+  };
+  const result = await runIntelligenceGa4(testEnv, "ga_overview", { start: "2026-11-01", end: "2026-11-28" });
+  assert.equal(result.state, "conditioned");
+  assert.equal(result.errorCode, "ga4_incompatible");
+  assert.equal(reports, 0);
+  const cached = await env.DB.prepare("SELECT compatible FROM intelligence_ga4_compatibility WHERE query_id='ga_overview'").first<{ compatible: number }>();
+  assert.equal(cached?.compatible, 0);
 });
 
 test("Realtime stays conditioned and classification uses revision CAS", async () => {
@@ -161,6 +222,22 @@ test("catálogo projetado permite revisão humana de cluster com controle de rev
   const content = await (await app.request("http://127.0.0.1:8787/api/intelligence/content", { headers: auth }, env)).json() as any;
   assert.equal(content.items[0].classification.cluster, "C4");
   assert.equal(content.items[0].classification.revision, 1);
+  assert.equal(content.items[0].metrics, null);
+  assert.equal(content.items[0].metricsState, "conditioned");
+});
+
+test("decisão de insight usa CAS de revisão e retorna o registro salvo", async () => {
+  const request = (expectedRevision: number, action: "accepted" | "dismissed") => app.request("http://127.0.0.1:8787/api/intelligence/insights/R01:test/decision", {
+    method: "POST", headers: { ...auth, Origin: "http://127.0.0.1:8787", "Content-Type": "application/json" },
+    body: JSON.stringify({ expectedRevision, action, reason: "" }),
+  }, env);
+  const first = await request(0, "accepted");
+  assert.equal(first.status, 200);
+  assert.equal((await first.json() as any).revision, 1);
+  assert.equal((await request(0, "dismissed")).status, 409);
+  const second = await request(1, "dismissed");
+  assert.equal(second.status, 200);
+  assert.equal((await second.json() as any).revision, 2);
 });
 
 test("Jarvis interpreta o snapshot compartilhado sem chamar IA nem fornecedores", async () => {

@@ -34,12 +34,27 @@ export const envelopeSchema = z.object({
   source: intelligenceSourceSchema, snapshotId: z.string().max(180).nullable(), coverage: coverageSchema,
   data: z.unknown().nullable(), errorCode: z.string().max(80).nullable(), retryAt: z.iso.datetime().nullable(),
 }).strict();
+export const insightEvidenceSnapshotSchema = z.object({
+  id: z.string().min(1).max(180), source: intelligenceSourceSchema, state: z.enum(intelligenceStates),
+  complete: z.boolean(), truncated: z.boolean(), privacy: z.boolean(), sampled: z.boolean(),
+  rowCount: z.number().int().nonnegative().nullable(), returnedRows: z.number().int().nonnegative(),
+  timeZone: z.string().max(64).nullable(), limitations: z.array(z.string().max(300)).max(10),
+}).strict();
+const evidenceValueSchema = z.union([z.number().finite(), z.string().max(500), z.boolean(), z.null()]);
+export const insightEvidenceSchema = z.object({
+  snapshotIds: z.array(z.string().max(180)).max(12), rowKeys: z.array(z.string().max(240)).max(50),
+  values: z.record(z.string().max(80), evidenceValueSchema),
+  denominators: z.record(z.string().max(80), z.number().finite().nonnegative()),
+  effectivePeriods: z.array(periodSchema).max(8), filters: z.record(z.string().max(80), evidenceValueSchema),
+  coverage: z.array(insightEvidenceSnapshotSchema).max(12), strategyVersion: z.string().max(120).nullable(),
+}).strict();
 export const insightSchema = z.object({
   id: z.string().min(1).max(180), ruleId: z.string().regex(/^R0[1-9]$/), ruleVersion: z.string().min(1).max(32),
   maturity: z.enum(evidenceLevels), evidenceIds: z.array(z.string().max(180)).max(50), periods: z.array(periodSchema).max(2),
   changed: z.string().max(500), interpretation: z.string().max(1000), action: z.string().max(1000),
   limitations: z.array(z.string().max(500)).max(10), articleIds: z.array(z.string().max(180)).max(50),
   keywordIds: z.array(z.string().max(120)).max(50), briefId: z.string().max(120).nullable(),
+  evidence: insightEvidenceSchema.optional(),
 }).strict();
 export const classificationInputSchema = z.object({
   expectedRevision: z.number().int().nonnegative(), cluster: z.enum(clusters).nullable(),
