@@ -1,0 +1,51 @@
+{
+  "version": "intelligence-map-1.0",
+  "status": "partial",
+  "generatedAt": "2026-12-09",
+  "properties": {
+    "ga4": { "propertyId": "560757639", "hostnameFilter": "marioserafim.com.br", "timezone": "America/Rio_Branco", "auth": "existing OAuth connection", "compatibility": "static template allowlist only; API checkCompatibility not executed" },
+    "searchConsole": { "property": "sc-domain:marioserafim.com.br", "urlPrefix": "https://marioserafim.com.br/", "timezone": "America/Los_Angeles", "aggregation": "byPage", "delayDays": 3, "coverage": "partial; query privacy and 250-row cap" },
+    "studio": { "endpoint": "GET /integration/v1/intelligence-context", "auth": "HMAC", "cacheHours": 24, "pageSize": 50, "articleCap": 500, "keywordsProjected": 8, "keywordsExpected": 32, "catalogueComplete": false, "canonicalVerified": false }
+  },
+  "storage": {
+    "lastroMigration": "migrations/0024_intelligence.sql",
+    "studioMigration": "migrations/0007_intelligence_context.sql",
+    "snapshotVersion": "intelligence-1.0",
+    "tables": ["analytics_cache (existing snapshot store)", "intelligence_jobs (includes lease fields)", "intelligence_budget", "intelligence_pages", "intelligence_classifications", "intelligence_insight_decisions", "intelligence_context_cache"]
+  },
+  "endpoints": [
+    "GET /api/intelligence/overview",
+    "GET /api/intelligence/content",
+    "GET /api/intelligence/search",
+    "GET /api/intelligence/conversions",
+    "GET /api/intelligence/articles/:id/classification",
+    "PUT /api/intelligence/articles/:id/classification",
+    "POST /api/intelligence/insights/:id/decision",
+    "POST /api/intelligence/refresh",
+    "POST /api/intelligence/realtime"
+  ],
+  "indicators": [
+    { "id": "active_users", "source": "ga4", "query": "ga_overview", "unit": "users", "aggregation": "direct total; never sum daily or pages", "state": "implemented, runtime gated" },
+    { "id": "sessions", "source": "ga4", "query": "ga_overview", "unit": "sessions", "state": "implemented, runtime gated" },
+    { "id": "views", "source": "ga4", "query": "ga_overview", "unit": "pageviews", "state": "implemented, runtime gated" },
+    { "id": "engagement_rate", "source": "ga4", "query": "ga_overview", "unit": "ratio", "state": "implemented, runtime gated" },
+    { "id": "search_clicks", "source": "gsc", "query": "gsc_pages", "unit": "clicks", "aggregation": "by page; not GA4 users/sessions", "state": "implemented, runtime gated" },
+    { "id": "conversions", "source": "ga4", "queries": ["ga_events", "ga_event_daily"], "events": ["service_view", "contact_click", "whatsapp_click", "form_start", "generate_lead", "blog_to_service"], "unit": "eventCount", "state": "conditioned on existing GA4 instrumentation/compatibility" },
+    { "id": "organic_search", "source": "gsc", "queries": ["gsc_pages", "gsc_queries", "gsc_query_page"], "metrics": ["clicks", "impressions", "ctr", "position"], "state": "implemented; partial query coverage" }
+  ],
+  "rules": [
+    { "id": "R01", "state": "implemented_initial", "sources": ["ga4.sessions", "gsc.impressions"], "windowDays": 7, "comparison": "previous 7 complete days, source-separated", "thresholds": { "ga4": { "baseMin": 50, "deltaMin": 20, "relativeMin": 0.25 }, "gsc": { "baseMin": 100, "deltaMin": 50, "relativeMin": 0.25 } }, "limitations": ["no causal inference", "not repeated maturity"] },
+    { "id": "R02", "state": "conditioned", "missing": ["article-day cohort", "complete page catalogue"] },
+    { "id": "R03", "state": "not_implemented", "missing": ["weekly query history", "complete service keyword mapping"] },
+    { "id": "R04", "state": "not_implemented", "missing": ["comparable peers and complete query-page coverage"] },
+    { "id": "R05", "state": "not_implemented", "missing": ["complete canonical catalogue", "subtopic coverage"] },
+    { "id": "R06", "state": "implemented_initial", "windowDays": 28, "thresholds": { "interactions": "5 events in at least 2 days", "generate_lead": "1 observed event" }, "limitations": ["event count does not validate receipt, identity, qualification, or sale", "instrumentation is not added"] },
+    { "id": "R07", "state": "conditioned", "missing": ["complete catalogue", "all prioritized keywords and intent groups"] },
+    { "id": "R08", "state": "not_implemented", "missing": ["repeated non-overlapping history", "verified updatedAt and redirects"] },
+    { "id": "R09", "state": "not_implemented", "missing": ["complete query-page history", "verified language/canonical and intent groups"] }
+  ],
+  "classification": { "clusters": ["C1", "C2", "C3", "C4"], "sources": ["Studio editorial receipts", "explicit category mapping", "human override"], "humanOverrideRevisioned": true, "canonicalPageKeyVerified": false },
+  "costGate": { "additionalAuthorizationBRL": 0, "newPaidServices": false, "newAI": false, "extraCronOrWorker": false, "ga4ReservationUnitsPerRequest": 500, "gscReservationUnitsPerRequest": 1, "preflightAllPlannedResources": true, "failClosedWithoutFreshAttestation": true, "productionBudgetAttested": false },
+  "runtime": { "realtime": "conditioned: stream_not_verified", "scopeOtherThanAll": "conditioned until catalogue mapping exists", "refresh": "jobs created only after current free-quota attestation for all selected sources", "automatedRecommendationsMax": 3 },
+  "knownGaps": ["R02-R05 and R07-R09 incomplete", "GA4 checkCompatibility not called", "GA4 custom event registration not verified", "six events not instrumented here", "only 8 of 32 prioritized keywords projected", "canonical URLs and page keys remain unverified", "no live quota attestation", "no production migration or deployment"]
+}
