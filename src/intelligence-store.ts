@@ -25,8 +25,11 @@ export async function loadIntelligenceSnapshot<T>(env: Env, key: string): Promis
 }
 
 export async function reserveIntelligenceQuota(env: Env, resource: "ga4_core" | "gsc" | "ga4_realtime" | "studio_catalogue", units = 1, at = Date.now()) {
-  const maximum = resource === "ga4_core" ? 500 : 1;
-  if (!Number.isInteger(units) || units !== maximum) return false;
+  const validUnits = Number.isInteger(units) && units >= 1 && (
+    resource === "ga4_core" ? units === 500 :
+    resource === "gsc" ? units <= 5 : units === 1
+  );
+  if (!validUnits) return false;
   const row = await first<{ reserved: number }>(env.DB,
     `UPDATE intelligence_budget SET reserved=reserved+?
      WHERE resource=? AND window_start=? AND blocked=0 AND verified_until>=? AND reserved+?<=ceiling

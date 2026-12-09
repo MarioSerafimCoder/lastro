@@ -1,6 +1,7 @@
 import { localDay, shiftDay } from "../packages/contracts/jarvis-periods";
 import type { Env } from "./env";
 import { ApiFault } from "./errors";
+import { reserveIntelligenceQuota } from "./intelligence-store";
 import { first, stmt } from "./db";
 import { readBounded } from "./connectors";
 import type {
@@ -222,6 +223,8 @@ export async function organicPageEngagement(
   range: { start: string; end: string },
 ) {
   config(env);
+  if (!(await reserveIntelligenceQuota(env, "ga4_core", 500)))
+    throw Error("budget_unattested");
   const accessToken = await analyticsAccessToken(env);
   const response = await fetch(
     `https://analyticsdata.googleapis.com/v1beta/properties/${env.GA4_PROPERTY_ID}:runReport`,

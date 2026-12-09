@@ -13,6 +13,7 @@ import { readBounded } from "./connectors";
 import { first, stmt } from "./db";
 import type { Env } from "./env";
 import { ApiFault } from "./errors";
+import { intelligenceQuotaAvailable, reserveIntelligenceQuota } from "./intelligence-store";
 
 export const SEARCH_CONSOLE_CALLBACK =
   "/api/analytics/search-console/oauth/callback";
@@ -22,6 +23,7 @@ const cookieName = "lastro_gsc_setup";
 const site = "marioserafim.com.br";
 const apiRoot = "https://www.googleapis.com/webmasters/v3/sites";
 const dayMs = 86400000;
+const SEARCH_REPORTS_PER_REFRESH = 5;
 const random = () =>
   base64url.encode(crypto.getRandomValues(new Uint8Array(32)));
 const encoder = new TextEncoder();
@@ -46,6 +48,7 @@ const fault = (code: string, status = 503) =>
         "A conta Google não tem uma propriedade autorizada para o portfólio.",
       gsc_reauthorization: "Renove a autorização do Search Console.",
       gsc_quota: "A cota do Search Console está temporariamente indisponível.",
+      gsc_budget_unattested: "Atualização pausada: a franquia do Search Console não está atestada.",
       gsc_token_response:
         "Não foi possível ler a resposta de autorização do Google.",
       gsc_sites_response:
@@ -539,6 +542,7 @@ const empty = (status: SearchOverview["status"]): SearchOverview => ({
 export async function scheduledSearchConsole(env: Env): Promise<boolean> {
   if (env.SEARCH_CONSOLE_ENABLED !== "true" || !configuration(env)) return false;
   const now = Date.now();
+  if (!(await intelligenceQuotaAvailable(env, "gsc", SEARCH_REPORTS_PER_REFRESH, now))) return false;
   // Refresh one report per invocation. The normal refresh acquires the shared
   // lease again so opening Analytics and the cron cannot duplicate the work.
   const due = await first<{ days: SearchDays }>(
@@ -613,24 +617,28 @@ export async function searchOverview(
     if (lock.meta.changes) {
       let data: SearchSnapshot | null = null;
       let error: string | null = null;
-      try {
-        const token = await exchange(config, {
-          grant_type: "refresh_token",
-          refresh_token: await decrypt(
-            config.key,
-            "refresh",
-            current.token_cipher,
-          ),
-        });
-        data = await loadSearchReports(
-          env,
-          current.property,
-          token.access_token,
-          days,
-          now,
-        );
-      } catch (e) {
-        error = e instanceof ApiFault ? e.code : "gsc_unavailable";
+      if (!(await reserveIntelligenceQuota(env, "gsc", SEARCH_REPORTS_PER_REFRESH, now))) {
+        error = "gsc_budget_unattested";
+      } else {
+        try {
+          const token = await exchange(config, {
+            grant_type: "refresh_token",
+            refresh_token: await decrypt(
+              config.key,
+              "refresh",
+              current.token_cipher,
+            ),
+          });
+          data = await loadSearchReports(
+            env,
+            current.property,
+            token.access_token,
+            days,
+            now,
+          );
+        } catch (e) {
+          error = e instanceof ApiFault ? e.code : "gsc_unavailable";
+        }
       }
       const finished = Date.now();
       await env.DB.batch([
