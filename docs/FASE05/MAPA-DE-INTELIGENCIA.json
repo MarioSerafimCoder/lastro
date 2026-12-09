@@ -243,6 +243,13 @@
     "lastroVersionId": "e1d41b40-b6ee-4110-a3cf-aca3e74e1fdd",
     "studioVersionId": "865d4aa3-c69f-419a-aaf9-866be309c006",
     "lastroCronUpdate": "blocked_workers_free_account_limit_5",
+    "accountCronTriggersUsed": 5,
+    "accountCronTriggerLimit": 5,
+    "activeLastroCrons": [
+      "0,13,17,43,47 * * * *",
+      "2-57/5 * * * *"
+    ],
+    "missingLastroCron": "*/5 * * * *",
     "verifiedHttp": {
       "lastroRoot": 200,
       "lastroHealth": 200,
