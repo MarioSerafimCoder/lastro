@@ -1,58 +1,76 @@
-# Relatório da Fase 05 — Lastro Intelligence Hub
+# Fase 05C - Lastro Digital Intelligence Hub
 
-**Estado: implementação parcial, pronta para revisão local. A Fase 05 ainda não atende integralmente ao critério de conclusão.** O painel, os adaptadores, os contratos, o controle fail-closed, a projeção Studio e os fluxos Jarvis foram implementados. As regras que dependem de catálogo/coorte completa, compatibilidade GA4 comprovada e instrumentação de eventos permanecem condicionadas.
+**Estado em 09/12/2026: implementação local avançada; fase ainda parcial e operação externa bloqueada.**
 
-## O que foi implementado
+As regras determinísticas R01-R09, os contratos de evidência, a projeção editorial e os fluxos de revisão foram implementados nos worktrees existentes. A aba consome somente snapshots em cache; não faz chamadas diretas às fontes. A ausência de comprovação externa mantém as coletas bloqueadas pelo gate de orçamento e impede declarar a Fase 05 concluída.
 
-- Migração aditiva Lastro `0024_intelligence.sql` para jobs com lease, orçamento, classificação e decisões; os snapshots reutilizam `analytics_cache`. Studio `0007_intelligence_context.sql` adiciona cache de contexto. Nenhuma migration remota foi executada.
-- Contratos Zod e snapshots versionados `intelligence-1.0`; normalização de domínio, caminho, escopo e agrupamento; limites de tamanho, retenção, cooldown e leases.
-- Adaptadores GA4 (propriedade `560757639`, `hostName` exato `marioserafim.com.br`) e Search Console (`sc-domain:marioserafim.com.br`), reutilizando OAuth já existente. GSC é consultado com `aggregationType=byPage`, URL canônica restrita ao domínio e métricas por página, consulta e par consulta–página.
-- Endpoints autenticados em `/api/intelligence/*` para overview, conteúdo, busca, conversões, classificação humana, decisão de insight, refresh e realtime condicionado. Um pedido de refresh verifica a franquia das fontes planejadas antes de gravar jobs; o worker reserva orçamento atomicamente antes de obter token ou fazer chamada externa.
-- Nova aba Inteligência, no lugar de Oportunidades, com Visão geral, Conteúdo e interesses, Busca orgânica, Inteligência estratégica e Conversão; rotas antigas apontam para a seção equivalente. `commercialApi` foi separado para manter Newsletters desacoplado da montagem de Oportunidades.
-- Janela customizada na interface; comparações exibem séries GA4 e GSC separadas, sem somar usuários. Estados `pending`, `conditioned`, `quota_blocked`, `unavailable`, `delayed`, `privacy`, `insufficient`, `confirmed_zero` e `available` evitam apresentar ausência de evidência como zero.
-- O motor determinístico implementa somente **R01 inicial** (sessões GA4 e impressões GSC, separadamente, 7 dias completos, mínimos por base e variação) e **R06 inicial** (contagem de eventos observados em 28 dias e mínimos do contrato). No máximo três itens são exibidos; nenhuma chamada de IA interpreta dados.
-- Jarvis ganhou cinco atalhos `intelligence.*`, lendo os snapshots compartilhados. Os caminhos legados de Analytics, artigos e pesquisa orgânica foram preservados para não regressar F04.
-- Studio expõe `GET /integration/v1/intelligence-context` protegido por HMAC, com cache de 24 horas, cursor de até 9 páginas/500 artigos, brief catalog, memória editorial e clusters C1–C4. A projeção marca catálogo, canonical e estratégia incompletos, em vez de inventá-los.
+## Alterações
 
-Arquivos funcionais principais: UI `apps/web/src/App.tsx`, `Intelligence.tsx`, `intelligence-components.tsx`, `commercial-api.ts`, `Newsletters.tsx`, `Opportunities.tsx`, `experience.ts` e `intelligence.css`; contratos `packages/contracts/intelligence.ts`, `jarvis-dialogue.ts`, `jarvis-machine.ts` e `jarvis.ts`; Worker `src/index.ts`, `intelligence.ts`, `intelligence-sources.ts`, `intelligence-store.ts`, `intelligence-rules.ts`, `intelligence-normalize.ts`, `jarvis-intelligence.ts`, `jarvis-dialogue.ts`, `analytics.ts`, `search-console.ts`, `editorial-autopilot.ts` e `hash.ts`; migration `migrations/0024_intelligence.sql`; testes `tests/intelligence.test.ts`, `intelligence-rules.test.ts`, `intelligence-quota.test.ts`, `jarvis-dialogue.test.ts` e `ui.spec.ts`. No Studio: `src/intelligence-context.ts`, `editorial-context.ts`, `editorial-autopilot.ts`, `integration.ts`, `migrations/0007_intelligence_context.sql` e `tests/intelligence-context.test.ts`. O arquivo legado `Analytics.tsx` permanece no checkout; `Opportunities.tsx` conserva os tipos/componente fora da montagem principal. Nenhum dos dois painéis antigos aparece na navegação.
+- R01 conserva as comparações separadas por fonte e agora consegue comprovar maturidade repetida com dois pares independentes de janelas de 7 dias. R02-R05 e R07-R09 têm algoritmos, integração com snapshots em cache, regras de elegibilidade e testes dos limiares.
+- Cada insight inclui IDs de snapshots, chaves de linhas, valores e denominadores, períodos e fusos, filtros, cobertura e versão da estratégia. A tela expande esses dados.
+- R06 continua tratando eventos como contagens. Uma ocorrência de generate_lead só pode gerar recomendação se houver recibo confirmado associado; essa associação não está disponível no snapshot GA4, então o indicador permanece condicionado.
+- As decisões e classificações humanas usam revisão CAS. A tela lê a revisão atual, registra a decisão e atualiza o estado após a resposta.
+- A lista e o ranking de conteúdo associam métricas GA4 somente a canonical e URL exatos, verificados no catálogo. O termômetro só exibe coortes R02 elegíveis.
+- A projeção Studio contém 32 keywords da fonte autoritativa da Fase 02, 16 briefs internos com seus ângulos e clusters C1-C4. O hash SHA-256 da fonte fica na projeção e invalida o cache antigo. Paginação tem cursor vinculado ao hash e à revisão editorial; a cobertura marca truncamento e páginas ausentes.
+- O catálogo ainda é apenas o conteúdo do blog e drafts conhecidos pelo Studio. Não contém inventário completo das páginas estáticas de serviço nem de reservas. canonicalUrl e pageKey continuam nulos, sem aproximação de rotas.
+- O adaptador GA4 chama properties.checkCompatibility com as mesmas dimensões, métricas e filtro do relatório que será executado. Respostas desconhecidas ou incompatíveis falham fechadas. A resposta compatível tem cache de 24 horas.
+- A consulta usa apenas dimensões padrão. Nenhuma dimensão ou parâmetro customizado novo foi adicionado.
+- Realtime continua condicionado: não há stream exclusivo e verificável para este painel.
 
-## Métricas e cobertura
+A compatibilidade é validada para cada combinação usada em runReport, conforme a [documentação da API GA4](https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/properties/checkCompatibility). As consultas Search Console são tratadas como parciais; a API não garante que todas as linhas estejam disponíveis, conforme a [documentação Search Analytics](https://developers.google.com/webmaster-tools/v1/searchanalytics/query).
 
-Implementadas no contrato/UI: usuários ativos, sessões, visualizações, taxa de engajamento, cliques Search Console e evento `generate_lead`; conversões separadas para `service_view`, `contact_click`, `whatsapp_click`, `form_start`, `generate_lead` e `blog_to_service`; dados GSC agrupados por página, consulta e par consulta–página; comparações de sessões e impressões. Fórmulas e limitações constam em [DICIONARIO-DE-METRICAS.md](DICIONARIO-DE-METRICAS.md).
+## Elegibilidade real e limites
 
-O contador GA4 de eventos não verifica sozinho o recibo de formulário, a identidade do visitante, qualificação ou venda. A instrumentação dos seis eventos não foi adicionada nesta fase; se a propriedade não os reportar, o painel os mantém indisponíveis/condicionados. Totais `newUsers`/`totalUsers`, canais, origem/mídia, entrada, dispositivo, cidade e Realtime não estão prontos para uso: faltam consulta compatível comprovada, dimensões/stream autorizados ou requisitos de cobertura.
+| Regra | Implementação | Estado com os dados comprovados neste checkout |
+|---|---|---|
+| R01 | Sessões GA4 e impressões GSC separadas, base, delta e variação relativa; repetição exige segundo par independente. | Condicionada aos snapshots e à janela nativa de 7 dias. |
+| R02 | Coorte anterior à janela, 3 artigos, 42 artigo-dias, 30 visualizações e 10 visualizações em pelo menos 3 semanas. | Sem canonical e tema primário verificáveis; não há artigos elegíveis. |
+| R03 | Query por página, quatro semanas e 50 impressões em pelo menos duas; comparação anterior e estado newly_observed sem percentual quando falta base. | As 32 keywords não têm aliases; plannedPath é intenção de destino. Falta catálogo que confirme serviço publicado e canonical. |
+| R04 | Mesmo device, país, intenção, marca e bucket; alvo ≥200 impressões, 5 pares ≥100, pares ≥2.000 e posição estável em até 2. | Não elegível. O relatório GSC de consulta é parcial e marca não é classificada; os pares não passam por cobertura completa. |
+| R05 | Artigo com 28 dias, 50 visualizações, 10 usuários, consulta relacionada e brief/ângulo distinto; hipótese sem consulta somente com catálogo completo. | Canonical e grupos de intenção ausentes; ângulos recentes não são completos. |
+| R06 | Cinco eventos de interação com ≥5 ocorrências em ≥2 dias. | Contagens separadas. generate_lead não é ligado a recibo; não há afirmações sobre pessoa, qualificação, proposta ou venda. |
+| R07 | Keyword P1/P2, intenção, ausência de artigo e revisão de drafts/reservas e destino publicado. | Bloqueada: catálogo de páginas e reservas incompleto; destinos publicados não verificados. |
+| R08 | updatedAt confiável com 180 dias, quedas mínimas em duas comparações 28v28 não sobrepostas, mesma coorte/classificação e sem migração. | updatedAt público verificável, canonical e histórico de classificação não disponíveis. |
+| R09 | Query em ao menos duas URLs canônicas da mesma intenção e idioma, ≥50 impressões por URL e ≥200 no total. | Bloqueada por cobertura parcial GSC, catálogo canônico, idiomas e intenções não confirmados. |
 
-Regras R02–R05 e R07–R09 não estão implementadas como decisões elegíveis. Faltam coorte artigo-dia, inventário canônico completo, catálogo integral de palavras-chave priorizadas/IDs, histórico comparável e validação de cobertura. O Studio fornece 8 keywords derivadas de briefs existentes; não fornece a projeção curada integral de 32 termos. `canonicalUrl` e `pageKey` ficam nulos até verificação. Escopos que requerem o catálogo estão condicionados. Realtime informa `stream_not_verified`.
+Um resultado que não aparece significa falta de requisito, não zero. O Search Console pode omitir queries por privacidade e cobertura. Nenhum crescimento observado prova causalidade. Volume, KD, tendência e aliases ausentes na fonte Fase 02 permanecem null ou vazios. Os 32 termos mantêm seus IDs e status originais; os grupos de intenção calculados usam igualdade normalizada exata entre grupo e rótulo de intenção, sem agrupamento fuzzy.
 
-O adaptador mantém uma allowlist estática dos templates GA4. **Não executa `properties.checkCompatibility` da API** nem confirma metadados customizados da propriedade; portanto, essa allowlist protege a forma do payload, mas não prova a compatibilidade atual de cada dimensão/métrica.
+Os seis nomes de evento já aparecem instrumentados no código do Portfolio existente, com consentimento analítico e sem enviar conteúdo de formulário, email ou telefone. Não foi duplicada instrumentação. A presença de nomes no código não comprova registro ou recebimento pela propriedade GA4 560757639; isso continua sem verificação externa. A leitura de generate_lead também não se junta aos recibos do sistema comercial.
 
-## Custo, cotas e segurança
+## Franquia e proteção de custo
 
-Não foi adicionada dependência ou serviço faturável, chamada de IA, Worker, cron ou banco novo. Usa-se o D1 e o cron já existentes. Uma consulta GA4 reserva conservadoramente 500 unidades de cota local; uma consulta GSC, 1 unidade. A UI pode ler cache sem nova chamada. O executor falha fechado: sem linha vigente de atestação para cada recurso planejado, não cria jobs; worker sem reserva válida não obtém OAuth nem acessa Google. Os testes usam atestações/fixtures locais, que não são prova de franquia real.
+**Autorização financeira adicional: R$ 0,00.** Não foram adicionados serviços pagos, dependências em runtime, workers, filas, cron, IA ou banco adicional. A única migration Lastro é uma tabela D1 local para armazenar o resultado de compatibilidade GA4 por 24 horas. As consultas existentes usam suas reservas antes de OAuth e rede.
 
-**Impacto financeiro autorizado: R$ 0,00. Consumo adicional de franquia Google/D1: não quantificado e não autorizado até atestação.** Não houve consulta externa feita manualmente, deploy, migration remota, OAuth de produção, ativação ou gravação em serviço externo durante esta execução. Antes de habilitar, revisar a franquia e baseline compartilhados segundo `AGENTS.md` e `ZERO_COST_POLICY.md`.
+Reserva local prevista em uma execução que precise preencher todos os snapshots de 28 dias:
 
-Testes cobrem autenticação, escopo, contrato, ausência de dados, reserva fail-closed, CAS de classificação, limites e rotas sem IA. A integração mantém credenciais existentes criptografadas e não adiciona uma segunda OAuth. Os valores apresentados no PDF são fixtures sintéticas para layout e estão identificados como tal.
+- overview: até 1.500 unidades GA4, 2 GSC e 1 página Studio;
+- conteúdo: até 4.000 unidades GA4 e 1 página Studio;
+- busca: até 10 unidades GSC, incluindo quatro janelas de páginas e janelas query-page;
+- conversões: até 2.000 unidades GA4.
 
-## Homologação local
+Cada relatório GA4 reserva 500 unidades; cada combinação GA4 desconhecida reserva mais 500 uma única vez por solicitação para checkCompatibility. GSC e Studio reservam uma unidade por consulta/página. São unidades internas do gate e não provam a franquia nem o custo do provedor. Sem atestação atual e suficiente da franquia compartilhada, o preflight não grava jobs; o worker reserva novamente antes de token ou rede.
 
-Última validação registrada (09/12/2026):
+Não houve chamada real a Google ou Studio, refresh OAuth, migration remota, ativação ou deploy.
 
-- Lastro: typechecks Worker e web aprovados; testes Node **261 total, 256 aprovados, 0 falhas, 5 ignorados por dependerem de checkouts/variáveis companheiras**; Playwright **54 total, 53 aprovados, 0 falhas, 1 demonstração opcional ignorada**; build Vite e dry-run Wrangler aprovados.
-- Studio: Vitest **7 arquivos/61 testes aprovados**; typecheck aprovado; build Vite e dry-run Wrangler aprovados.
-- Migrations locais de Lastro e Studio já aplicadas; a verificação final informou “No migrations to apply” em ambos. Nenhuma migration remota foi solicitada.
-- Vite emitiu avisos de chunks acima de 500 kB (Lastro web 501,24 kB; bundle rico do Studio 706,22 kB); os builds concluíram com sucesso.
-- D1 local: migrations 0024/0007; sem comandos remotos.
-- Capturas: `PREVIA-INTELIGENCIA.pdf` e PNGs fixture locais ignorados pelo Git.
+## Homologação executada
 
-Não foi efetuada ativação de executor em produção. A conclusão da Fase depende de completar regras/catálogos/compatibilidade e homologar quotas sem presumir plano gratuito.
+- Lastro: typecheck Worker e web aprovados. Suíte completa final: **272 total, 267 aprovados, 0 falhas, 5 ignorados**. Após o ajuste de reserva por combinação, typechecks e suíte focada de Inteligência: **28 aprovados, 0 falhas**.
+- Playwright: **54 total, 53 aprovados, 0 falhas, 1 demonstração animada opcional ignorada**. Inclui navegação antiga, desktop/mobile, estados vazios, detalhes de evidência e decisão humana.
+- Studio: Vitest **7 arquivos, 63 testes aprovados**; typechecks do Worker e frontend aprovados. A projeção testa 32 keywords, cursor, página 50/51, cache, mudança de hash e teto serializado de 2 MB.
+- Migrations locais: Lastro aplicou 0025; Studio informou “No migrations to apply” (0007 já estava aplicado).
+- Builds Vite e dry-runs Wrangler de ambos os projetos passaram. Avisos de bundle: Lastro web 506,11 kB; editor rico Studio 706,22 kB. Não bloqueiam os builds.
+- A prévia PDF tem três páginas, foi capturada da interface rodando localmente e inspecionada após renderização. As páginas identificam fixtures sintéticas; as imagens não representam métricas reais.
 
-## Ativação e rollback
+## Evidência ainda necessária para habilitar dados
 
-Não habilite executor enquanto não houver evidência atual das franquias GA4/GSC/D1 compartilhadas, compatibilidade de métricas GA4, status dos eventos e aprovação do catálogo canônico do Studio. Depois dessas comprovações, revisar a configuração de cada recurso, ativar por fonte e observar cotas antes de ampliar. A migração local é aditiva; rollback de código consiste em reverter os commits da Fase 05 na branch de revisão, sem apagar tabelas/dados nem alterar produção. Nenhuma ação em produção faz parte deste pacote.
+1. Atestação vigente das franquias compartilhadas GA4 Core, Search Console, D1 e Studio, com saldo, período, limite diário e margem para todos os relatórios planejados.
+2. Resultado atual de compatibilidade da propriedade GA4 560757639 e confirmação dos seis eventos nessa propriedade. Para generate_lead, evidência de ligação segura a um recibo real sem expor PII. Parâmetros customizados não são usados.
+3. Export ou catálogo verificável de páginas estáticas e artigos com canonical, idioma, status de publicação, redirects/migrações, grupos de intenção e aliases curados, incluindo o mapeamento keyword-destino de serviço.
+4. Inventário completo de drafts e reservas, updatedAt público confiável e classificação histórica com revisões para avaliar R07/R08.
+5. Stream de propriedade exclusivo e autorizado para qualquer consulta Realtime.
 
-## Revisão dos commits
+Até essa evidência existir, manter GA4/GSC/Studio externos, Realtime e decisões dependentes de páginas não verificadas bloqueados. A Fase 05 permanece parcial.
 
-- Lastro — base F04 `23e03415f34221460e07f7668ace649a7451bc54`; branch `codex/phase05-intelligence`; commit de implementação: `8da6d45`.
-- Studio — base F04 `8d93dcc8ae35976c37da01b2ce2d4ac3349eb6fa`; branch `codex/phase05-intelligence`; commit de implementação: `2ce68cf`.
-- Os commits são locais nas worktrees isoladas; nenhum push foi feito.
+## Revisões locais
+
+Branches existentes: codex/phase05-intelligence em ambos os worktrees. Não houve push. SHAs das bases recebidas: Lastro 5fb5623c45d8fec674589b038de353d5f55d3600 (documentação) e Studio 2ce68cf815f46c79bc46f2a085af55face5309c5. Commits locais de implementação: Lastro 7ad519b216ea4e5807827830f270e933f66a18e2; Studio 9a98d0f3c335253dbf945a8739a2b266dce926e6.

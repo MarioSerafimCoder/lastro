@@ -1,51 +1,243 @@
 {
   "version": "intelligence-map-1.0",
-  "status": "partial",
+  "status": "partial_external_evidence_blocked",
   "generatedAt": "2026-12-09",
+  "branches": {
+    "lastro": {
+      "name": "codex/phase05-intelligence",
+      "baseDocumentationSha": "5fb5623c45d8fec674589b038de353d5f55d3600",
+      "implementationSha": "7ad519b216ea4e5807827830f270e933f66a18e2"
+    },
+    "studio": {
+      "name": "codex/phase05-intelligence",
+      "baseImplementationSha": "2ce68cf815f46c79bc46f2a085af55face5309c5",
+      "implementationSha": "9a98d0f3c335253dbf945a8739a2b266dce926e6"
+    }
+  },
   "properties": {
-    "ga4": { "propertyId": "560757639", "hostnameFilter": "marioserafim.com.br", "timezone": "America/Rio_Branco", "auth": "existing OAuth connection", "compatibility": "static template allowlist only; API checkCompatibility not executed" },
-    "searchConsole": { "property": "sc-domain:marioserafim.com.br", "urlPrefix": "https://marioserafim.com.br/", "timezone": "America/Los_Angeles", "aggregation": "byPage", "delayDays": 3, "coverage": "partial; query privacy and 250-row cap" },
-    "studio": { "endpoint": "GET /integration/v1/intelligence-context", "auth": "HMAC", "cacheHours": 24, "pageSize": 50, "articleCap": 500, "keywordsProjected": 8, "keywordsExpected": 32, "catalogueComplete": false, "canonicalVerified": false }
+    "ga4": {
+      "propertyId": "560757639",
+      "hostNameFilter": {
+        "matchType": "EXACT",
+        "value": "marioserafim.com.br"
+      },
+      "timezone": "America/Rio_Branco",
+      "compatibilityCheck": "properties.checkCompatibility for the exact dimensions, metrics and dimensionFilter tuple before runReport",
+      "compatibilityCacheHours": 24,
+      "customDimensionsUsed": false,
+      "liveCompatibilityVerified": false
+    },
+    "searchConsole": {
+      "property": "sc-domain:marioserafim.com.br",
+      "pageRegex": "^https://marioserafim\\.com\\.br/",
+      "timezone": "America/Los_Angeles",
+      "delayDays": 3,
+      "aggregation": "byPage",
+      "maxRows": 250,
+      "queryCoverage": "partial, even below row cap",
+      "liveQuotaVerified": false
+    },
+    "studio": {
+      "endpoint": "GET /integration/v1/intelligence-context",
+      "auth": "existing HMAC",
+      "cacheHours": 24,
+      "pageSize": 50,
+      "maxPages": 10,
+      "articleCap": 500,
+      "keywordCount": 32,
+      "keywordSourceRevision": "2026-12-07/v2.0",
+      "keywordSourceSha256": "04faa2031a8d98133e5df481aeedf0033d0160339e793142e0c0dbe740e7049a",
+      "keywordVolumesAndAliasesPresent": false,
+      "canonicalVerified": false,
+      "staticServicePagesComplete": false,
+      "draftsCompleteWhenUntruncated": true,
+      "reservationsComplete": false,
+      "realtimeStreamVerified": false
+    }
+  },
+  "queries": {
+    "ga4": {
+      "ga_overview": {
+        "dimensions": [],
+        "metrics": ["activeUsers", "totalUsers", "newUsers", "sessions", "engagedSessions", "screenPageViews", "engagementRate", "userEngagementDuration"],
+        "limit": 1,
+        "aggregateRowIsTruncated": false
+      },
+      "ga_pages": {
+        "dimensions": ["hostName", "pagePath"],
+        "metrics": ["screenPageViews", "activeUsers", "userEngagementDuration"],
+        "limit": 250,
+        "exactLimitState": "insufficient_truncated"
+      },
+      "ga_article_daily": {
+        "dimensions": ["date", "hostName", "pagePath"],
+        "metrics": ["screenPageViews"],
+        "limit": 1000,
+        "exactLimitState": "insufficient_truncated"
+      },
+      "ga_events": {
+        "dimensions": ["eventName"],
+        "metrics": ["eventCount"],
+        "events": ["service_view", "contact_click", "whatsapp_click", "form_start", "generate_lead", "blog_to_service"]
+      },
+      "ga_event_daily": {
+        "dimensions": ["date", "eventName"],
+        "metrics": ["eventCount"],
+        "limit": 250,
+        "exactLimitState": "insufficient_truncated"
+      }
+    },
+    "searchConsole": {
+      "gsc_pages": ["page"],
+      "gsc_queries": ["query"],
+      "gsc_query_page": ["query", "page"],
+      "gsc_query_daily": ["date", "query", "page"],
+      "gsc_query_page_stratified": ["query", "page", "device", "country"]
+    }
   },
   "storage": {
-    "lastroMigration": "migrations/0024_intelligence.sql",
+    "lastroMigrations": ["migrations/0024_intelligence.sql", "migrations/0025_intelligence_ga4_compatibility.sql"],
     "studioMigration": "migrations/0007_intelligence_context.sql",
+    "newTable": "intelligence_ga4_compatibility",
     "snapshotVersion": "intelligence-1.0",
-    "tables": ["analytics_cache (existing snapshot store)", "intelligence_jobs (includes lease fields)", "intelligence_budget", "intelligence_pages", "intelligence_classifications", "intelligence_insight_decisions", "intelligence_context_cache"]
+    "snapshotStore": "existing analytics_cache",
+    "jobsAndBudgets": "existing D1 tables, fail closed before OAuth/network"
   },
   "endpoints": [
     "GET /api/intelligence/overview",
+    "GET /api/intelligence/insights",
     "GET /api/intelligence/content",
     "GET /api/intelligence/search",
     "GET /api/intelligence/conversions",
-    "GET /api/intelligence/articles/:id/classification",
+    "GET /api/intelligence/articles/:id",
     "PUT /api/intelligence/articles/:id/classification",
     "POST /api/intelligence/insights/:id/decision",
     "POST /api/intelligence/refresh",
     "POST /api/intelligence/realtime"
   ],
-  "indicators": [
-    { "id": "active_users", "source": "ga4", "query": "ga_overview", "unit": "users", "aggregation": "direct total; never sum daily or pages", "state": "implemented, runtime gated" },
-    { "id": "sessions", "source": "ga4", "query": "ga_overview", "unit": "sessions", "state": "implemented, runtime gated" },
-    { "id": "views", "source": "ga4", "query": "ga_overview", "unit": "pageviews", "state": "implemented, runtime gated" },
-    { "id": "engagement_rate", "source": "ga4", "query": "ga_overview", "unit": "ratio", "state": "implemented, runtime gated" },
-    { "id": "search_clicks", "source": "gsc", "query": "gsc_pages", "unit": "clicks", "aggregation": "by page; not GA4 users/sessions", "state": "implemented, runtime gated" },
-    { "id": "conversions", "source": "ga4", "queries": ["ga_events", "ga_event_daily"], "events": ["service_view", "contact_click", "whatsapp_click", "form_start", "generate_lead", "blog_to_service"], "unit": "eventCount", "state": "conditioned on existing GA4 instrumentation/compatibility" },
-    { "id": "organic_search", "source": "gsc", "queries": ["gsc_pages", "gsc_queries", "gsc_query_page"], "metrics": ["clicks", "impressions", "ctr", "position"], "state": "implemented; partial query coverage" }
-  ],
   "rules": [
-    { "id": "R01", "state": "implemented_initial", "sources": ["ga4.sessions", "gsc.impressions"], "windowDays": 7, "comparison": "previous 7 complete days, source-separated", "thresholds": { "ga4": { "baseMin": 50, "deltaMin": 20, "relativeMin": 0.25 }, "gsc": { "baseMin": 100, "deltaMin": 50, "relativeMin": 0.25 } }, "limitations": ["no causal inference", "not repeated maturity"] },
-    { "id": "R02", "state": "conditioned", "missing": ["article-day cohort", "complete page catalogue"] },
-    { "id": "R03", "state": "not_implemented", "missing": ["weekly query history", "complete service keyword mapping"] },
-    { "id": "R04", "state": "not_implemented", "missing": ["comparable peers and complete query-page coverage"] },
-    { "id": "R05", "state": "not_implemented", "missing": ["complete canonical catalogue", "subtopic coverage"] },
-    { "id": "R06", "state": "implemented_initial", "windowDays": 28, "thresholds": { "interactions": "5 events in at least 2 days", "generate_lead": "1 observed event" }, "limitations": ["event count does not validate receipt, identity, qualification, or sale", "instrumentation is not added"] },
-    { "id": "R07", "state": "conditioned", "missing": ["complete catalogue", "all prioritized keywords and intent groups"] },
-    { "id": "R08", "state": "not_implemented", "missing": ["repeated non-overlapping history", "verified updatedAt and redirects"] },
-    { "id": "R09", "state": "not_implemented", "missing": ["complete query-page history", "verified language/canonical and intent groups"] }
+    {
+      "id": "R01",
+      "algorithm": "GA4 sessions and GSC impressions separated by source; default 7 complete days; repeated status requires two independent threshold-passing pairs",
+      "thresholds": {
+        "ga4": {"baseMin": 50, "deltaMin": 20, "relativeMin": 0.25},
+        "gsc": {"baseMin": 100, "deltaMin": 50, "relativeMin": 0.25}
+      },
+      "runtime": "eligible_when_snapshots_compatible_and_current"
+    },
+    {
+      "id": "R02",
+      "algorithm": "28 days, 4 weeks, same primary topic, cohort published before start, 3 articles, 42 article-days, 30 views, at least 10 views in 3 weeks",
+      "runtime": "conditioned_no_verified_canonical_or_primary_topic"
+    },
+    {
+      "id": "R03",
+      "algorithm": "GSC 28v28 plus weekly query-page; exact keyword or curated alias; at least 50 impressions in 2 weeks; prior observed baseline must pass 2x, 30 delta and base 20",
+      "noBaselineState": "newly_observed_without_percentage_or_first_occurrence_claim",
+      "runtime": "conditioned_service_catalog_and_verified_canonical_missing"
+    },
+    {
+      "id": "R04",
+      "algorithm": "same device, country, intent, brand, position bucket; target at least 200 impressions; 5 peer pairs at least 100 each; total peer impressions at least 2000; target CTR at most half weighted peer CTR; stable position bucket",
+      "runtime": "insufficient_partial_gsc_coverage_and_unverified_strata"
+    },
+    {
+      "id": "R05",
+      "algorithm": "published article at least 28 days old; 50 views, 10 users, related query at least 50 impressions and known cluster; complete brief/angle catalog",
+      "noQuery": "strategic_hypothesis_only_with_complete_catalog_and_no_demand_claim",
+      "runtime": "conditioned_canonical_intent_and_recent_angle_coverage_missing"
+    },
+    {
+      "id": "R06",
+      "algorithm": "five interaction event types each at least 5 occurrences across at least 2 days; generate_lead requires a confirmed real receipt",
+      "runtime": "event_counts_separate; generate_lead_receipt_join_unavailable"
+    },
+    {
+      "id": "R07",
+      "algorithm": "complete page catalog; exact prioritized P1/P2 Studio keyword; intent group; no published article with same intent; drafts/reservations checked; verified published destination",
+      "runtime": "conditioned_static_pages_and_reservations_missing"
+    },
+    {
+      "id": "R08",
+      "algorithm": "reliable updatedAt age at least 180 days; two non-overlapping 28v28 declines on same cohort and classification; baseline at least 100 views or 200 impressions; drop at least 30 views or 60 impressions and at least 30 percent in both",
+      "runtime": "conditioned_verified_updatedAt_canonical_and_classification_history_missing"
+    },
+    {
+      "id": "R09",
+      "algorithm": "query-page coverage; at least two verified canonical URLs with same intent and language; at least 50 impressions per URL and 200 total",
+      "interpretation": "human_review_hypothesis_only",
+      "runtime": "insufficient_partial_gsc_coverage_and_unverified_intent_language"
+    }
   ],
-  "classification": { "clusters": ["C1", "C2", "C3", "C4"], "sources": ["Studio editorial receipts", "explicit category mapping", "human override"], "humanOverrideRevisioned": true, "canonicalPageKeyVerified": false },
-  "costGate": { "additionalAuthorizationBRL": 0, "newPaidServices": false, "newAI": false, "extraCronOrWorker": false, "ga4ReservationUnitsPerRequest": 500, "gscReservationUnitsPerRequest": 1, "preflightAllPlannedResources": true, "failClosedWithoutFreshAttestation": true, "productionBudgetAttested": false },
-  "runtime": { "realtime": "conditioned: stream_not_verified", "scopeOtherThanAll": "conditioned until catalogue mapping exists", "refresh": "jobs created only after current free-quota attestation for all selected sources", "automatedRecommendationsMax": 3 },
-  "knownGaps": ["R02-R05 and R07-R09 incomplete", "GA4 checkCompatibility not called", "GA4 custom event registration not verified", "six events not instrumented here", "only 8 of 32 prioritized keywords projected", "canonical URLs and page keys remain unverified", "no live quota attestation", "no production migration or deployment"]
+  "contentProjection": {
+    "builtInBriefs": 16,
+    "briefAnglesPresent": true,
+    "briefIntentGroupIds": null,
+    "briefSubtopicIds": null,
+    "briefAngleIds": null,
+    "recentAnglesComplete": false,
+    "keywordAliases": [],
+    "keywordVolume": null,
+    "keywordDifficulty": null,
+    "keywordTrend": null,
+    "plannedPathIsCanonical": false,
+    "canonicalUrl": null,
+    "pageKey": null
+  },
+  "classificationAndDecisions": {
+    "clusters": ["C1", "C2", "C3", "C4"],
+    "topicIdEditableByHuman": true,
+    "classificationRevisionCAS": true,
+    "decisionRevisionCAS": true,
+    "uiUpdatesAfterSave": true
+  },
+  "costGate": {
+    "additionalAuthorizationBRL": 0,
+    "newPaidServices": false,
+    "newRuntimeDependencies": false,
+    "newAI": false,
+    "newWorkersOrQueues": false,
+    "ga4ReportReservationUnits": 500,
+    "ga4UnknownCompatibilityReservationUnitsPerUniqueTuple": 500,
+    "gscReservationUnitsPerReport": 1,
+    "studioReservationUnitsPerPage": 1,
+    "liveSharedFreeQuotaAttested": false,
+    "failClosedBeforeJobsWithoutAttestation": true,
+    "liveGoogleOrStudioDataCalls": 0,
+    "productionWritesOrOAuthRenewals": 0
+  },
+  "localVerification": {
+    "lastroTypeChecks": "worker_and_web_passed",
+    "lastroNodeTests": {"total": 272, "passed": 267, "failed": 0, "skipped": 5},
+    "lastroSkippedReasons": [
+      "3 tests require EDITORIAL_STUDIO_DIR for the companion checkout integration",
+      "2 tests require companion checkouts"
+    ],
+    "playwright": {"total": 54, "passed": 53, "failed": 0, "skipped": 1},
+    "playwrightSkippedReason": "optional animated demonstration",
+    "studioVitest": {"files": 7, "passed": 63, "failed": 0},
+    "studioTypeChecks": "worker_and_frontend_passed",
+    "localMigrations": {"lastro": "0025 applied", "studio": "no migrations to apply; 0007 already applied"},
+    "wranglerDryRuns": {"lastro": "passed", "studio": "passed"},
+    "buildWarnings": ["Lastro web chunk 506.11 kB", "Studio rich editor chunk 706.22 kB"]
+  },
+  "realtime": {
+    "state": "conditioned",
+    "reason": "stream_not_verified",
+    "requestExecuted": false
+  },
+  "externalEvidenceStillRequired": [
+    "current shared Google/D1/Studio free-quota attestation with sufficient reserved headroom",
+    "current GA4 tuple compatibility and event registration/receipt evidence",
+    "verified canonical, language, publication, redirect and service-page catalog plus curated keyword aliases",
+    "complete reservations catalog and reliable update/classification history",
+    "exclusive authorized GA4 stream for Realtime"
+  ],
+  "deployment": {
+    "productionMigration": false,
+    "activation": false,
+    "deploy": false,
+    "push": false,
+    "phase05Complete": false
+  }
 }
