@@ -247,7 +247,7 @@ function validReview(review: EditorialReview, sourceCount: number) {
           ...(f?.source === undefined ? [] : ["source"]),
         ]) &&
         Object.hasOwn(editorialRules, f.rule) &&
-        !criticalEditorialRules.has(f.rule) &&
+        (!criticalEditorialRules.has(f.rule) || f.rule === "unsupported_claim") &&
         (f.block === undefined ||
           (Number.isInteger(f.block) && f.block >= 0 && f.block < 24)) &&
         (f.source === undefined ||

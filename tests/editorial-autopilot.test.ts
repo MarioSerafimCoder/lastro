@@ -50,6 +50,7 @@ import {
   editorialBodyCharacters,
   editorialBodyValid,
   EDITORIAL_MEMORY,
+  EDITORIAL_REVIEW_QUEUE,
   EDITORIAL_VERSION,
   parseEditorialArticle,
 } from "../packages/contracts/editorial-article";
@@ -516,8 +517,8 @@ test("shared quota reserves atomically, honors provider block, and preserves Rad
   assert.equal(aiCalls, 0);
 });
 
-test("10:00 Fortaleza uses 13:00 UTC, respects toggle and retains one date key across scheduler calls", async () => {
-  const at = Date.parse("2026-11-12T13:00:00.000Z");
+test("08:00 Fortaleza uses 11:00 UTC, respects toggle and retains one date key across scheduler calls", async () => {
+  const at = Date.parse("2026-11-12T11:00:00.000Z");
   assert.equal(nextEditorialExecution(at - 1), at);
   assert.equal(nextEditorialExecution(at), at + 86400000);
   assert.equal(
@@ -549,13 +550,15 @@ test("10:00 Fortaleza uses 13:00 UTC, respects toggle and retains one date key a
 });
 
 test("weekend scheduling and manual daily generation are blocked in Fortaleza", async () => {
-  const friday = Date.parse("2026-12-11T13:00:00Z");
-  const saturday = Date.parse("2026-12-12T13:00:00Z");
-  const sunday = Date.parse("2026-12-13T13:00:00Z");
-  const monday = Date.parse("2026-12-14T13:00:00Z");
+  const friday = Date.parse("2026-12-11T11:00:00Z");
+  const saturday = Date.parse("2026-12-12T11:00:00Z");
+  const sunday = Date.parse("2026-12-13T11:00:00Z");
+  const monday = Date.parse("2026-12-14T11:00:00Z");
   assert.equal(nextEditorialExecution(friday), monday);
   assert.equal(nextEditorialExecution(sunday), monday);
   await setEditorialAutomation(env, true);
+  await scheduledEditorial(env, saturday - 3600000, saturday - 3600000);
+  await scheduledEditorial(env, sunday - 3600000, sunday - 3600000);
   await scheduledEditorial(env, saturday, saturday);
   await scheduledEditorial(env, sunday, sunday);
   await assert.rejects(() => queueEditorialRun(env, saturday), {
@@ -565,9 +568,9 @@ test("weekend scheduling and manual daily generation are blocked in Fortaleza", 
   assert.equal(aiCalls, 0);
 });
 
-for (const outcome of ["delivered", "budget", "rejected"] as const)
-  test(`daily factual rejection is audited and a different Studio brief is ${outcome}`, async (t) => {
-    let now = Date.parse("2026-12-10T13:00:00Z");
+for (const outcome of ["delivered", "budget", "rejected", "review"] as const)
+  test(`daily editorial checks preserve the audit and recover when possible: ${outcome}`, async (t) => {
+    let now = Date.parse("2026-12-10T11:00:00Z");
     t.mock.method(Date, "now", () => now);
     const briefs = ["A01", "A02"].map((id, index) => ({
       id,
@@ -580,8 +583,11 @@ for (const outcome of ["delivered", "budget", "rejected"] as const)
     }));
     const studio = env.STUDIO!;
     env.STUDIO = {
-      fetch: async (request: Request) =>
-        new URL(request.url).pathname === EDITORIAL_MEMORY
+      fetch: async (request: Request) => {
+        const path = new URL(request.url).pathname;
+        if (path === EDITORIAL_REVIEW_QUEUE)
+          return Response.json({ version: EDITORIAL_VERSION, pending: 1 });
+        return path === EDITORIAL_MEMORY
           ? Response.json({
               version: EDITORIAL_VERSION,
               items: [],
@@ -595,7 +601,8 @@ for (const outcome of ["delivered", "budget", "rejected"] as const)
                 recentAngles: [],
               },
             })
-          : studio.fetch(request),
+          : studio.fetch(request);
+      },
     } as Fetcher;
     const choices: string[] = [];
     env.AI!.run = async (_model, input) => {
@@ -609,7 +616,7 @@ for (const outcome of ["delivered", "budget", "rejected"] as const)
             blocks: data.blocks.map(({ index }: { index: number }) => ({
               index,
               verdict:
-                index === 3 && (choices.length === 1 || outcome === "rejected")
+                index === 3 && outcome === "review"
                   ? "unsupported"
                   : "interpretation",
               quotes: [],
@@ -619,15 +626,18 @@ for (const outcome of ["delivered", "budget", "rejected"] as const)
         };
       const brief = data.briefs[0];
       choices.push(brief.id);
+      const unsupportedNumber = outcome !== "review" && (choices.length === 1 || outcome === "rejected")
+        ? " A eficiência subiu 984%."
+        : "";
       const example =
         "Imagine uma pasta com amostras de papel. A página em branco serviria para comparar o toque antes de escolher o acabamento. ";
       return {
         response: {
           title: brief.theme,
-          summary:
+          summary: (
             brief.id === "A01"
               ? "Uma hipótese sobre o papel."
-              : "Margem e leitura.",
+              : "Margem e leitura.") + unsupportedNumber,
           argument:
             brief.id === "A01"
               ? "Uma pausa antes de aprovar o papel."
@@ -649,6 +659,15 @@ for (const outcome of ["delivered", "budget", "rejected"] as const)
     await setEditorialAutomation(env, true);
     await scheduledEditorial(env, now, now);
     const initial = (await editorialOverview(env, now)).history[0];
+    if (outcome === "review") {
+      assert.equal(initial.status, "draft_created");
+      assert.equal(initial.reviewState, "needs_review");
+      assert.ok(initial.findings.some(({ rule }) => rule === "unsupported_claim"));
+      assert.equal(studioCalls, 1);
+      assert.equal(aiCalls, 2);
+      assert.deepEqual(choices, ["A01"]);
+      return;
+    }
     assert.ok(initial.retryAt);
     assert.equal(studioCalls, 0);
     if (outcome === "budget")
@@ -675,7 +694,7 @@ for (const outcome of ["delivered", "budget", "rejected"] as const)
     );
     assert.equal(studioCalls, Number(outcome === "delivered"));
     assert.deepEqual(choices, outcome === "budget" ? ["A01"] : ["A01", "A02"]);
-    assert.equal(aiCalls, outcome === "budget" ? 2 : 4);
+    assert.equal(aiCalls, { delivered: 3, budget: 1, rejected: 2 }[outcome]);
     const audit = await db
       .prepare(
         "SELECT reason,diagnostics FROM editorial_autopilot_rejections WHERE run_id=?",
@@ -683,14 +702,14 @@ for (const outcome of ["delivered", "budget", "rejected"] as const)
       .bind(run.id)
       .first<{ reason: string; diagnostics: string }>();
     assert.equal(audit?.reason, "critical");
-    assert.match(audit!.diagnostics, /unsupported_claim/);
+    assert.match(audit!.diagnostics, /factual_number/);
   });
 
-test("reserve is revalidated and the daily draft starts and arrives at 10, once", async (t) => {
+test("the daily draft is prepared at 07:00 and delivered at 08:00 exactly once", async (t) => {
   const tomorrow = new Date(nextEditorialExecution(Date.now() + 86400000))
     .toISOString()
     .slice(0, 10);
-  let now = Date.parse(tomorrow + "T10:00:17Z");
+  let now = Date.parse(tomorrow + "T09:00:17Z");
   t.mock.method(Date, "now", () => now);
   await seedEditorial(db, sources);
   await setEditorialAutomation(env, true);
@@ -700,10 +719,15 @@ test("reserve is revalidated and the daily draft starts and arrives at 10, once"
   assert.equal((await editorialOverview(env)).history.length, 0);
   assert.equal(studioCalls, 0);
   assert.equal(aiCalls, 0);
-  now = Date.parse(tomorrow + "T12:59:59Z");
+  now = Date.parse(tomorrow + "T10:00:17Z");
+  await scheduledEditorial(env, now);
+  assert.equal((await editorialOverview(env)).history[0].status, "sending");
+  assert.equal(studioCalls, 0);
+  assert.equal(aiCalls, 2);
+  now = Date.parse(tomorrow + "T10:59:59Z");
   await scheduledEditorial(env, now);
   assert.equal(studioCalls, 0);
-  now = Date.parse(tomorrow + "T13:00:17Z");
+  now = Date.parse(tomorrow + "T11:00:17Z");
   await scheduledEditorial(env, now);
   await scheduledEditorial(env, now + 1000);
   assert.equal(studioCalls, 1);
@@ -1335,7 +1359,7 @@ test(
 );
 
 test(
-  "real Studio receives a short draft with a literal-quote diagnostic and requires approval of the saved revision",
+  "real Studio receives factual and length flags and requires approval of the saved revision",
   {
     skip: !studioDir && "Provide EDITORIAL_STUDIO_DIR after building Studio",
   },
@@ -1355,6 +1379,8 @@ test(
       } else {
         data.blocks[4].quotes[0].text =
           "Trecho simulado que não ocorre literalmente na publicação.";
+        data.blocks[5].verdict = "unsupported";
+        data.blocks[5].quotes = [];
       }
       return { ...result, response: JSON.stringify(data) };
     };
@@ -1367,6 +1393,8 @@ test(
         ),
     } as Fetcher;
     const run = await queueEditorialRun(env);
+    await db.prepare("UPDATE editorial_autopilot_runs SET release_at=? WHERE id=?")
+      .bind(Date.now() - 1, run.id).run();
     await runEditorialQueue(env, Date.now(), run.id);
     const review = (await editorialOverview(env)).latestDraft;
     assert.equal(review?.reviewState, "needs_review");
@@ -1379,6 +1407,7 @@ test(
           finding.rule === "quote_not_literal" && finding.block === 4,
       ),
     );
+    assert.ok(review.findings.some(({ rule, block }) => rule === "unsupported_claim" && block === 5));
     assert.equal(review.status, "draft_created");
     assert.equal((await editorialOverview(env)).counts.review, 1);
     assert.equal(aiCalls, 2);
@@ -1557,7 +1586,7 @@ test(
       };
     };
     const today = new Date().toISOString().slice(0, 10);
-    const release = Date.parse(today + "T13:00:00.000Z");
+    const release = Date.parse(today + "T11:00:00.000Z");
     if (Date.now() >= release) {
       await setEditorialAutomation(env, true);
       await scheduledEditorial(env, release, release + 1);

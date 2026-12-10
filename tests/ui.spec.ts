@@ -101,7 +101,7 @@ test("autopiloto editorial exibe controles funcionais, referências e rascunho n
     if (path.endsWith("/settings")) {
       expect(route.request().method()).toBe("PUT");
       view.enabled = route.request().postDataJSON().enabled;
-      view.nextExecution = view.enabled ? "2026-11-13T13:00:00Z" : null;
+      view.nextExecution = view.enabled ? "2026-11-13T11:00:00Z" : null;
       return route.fulfill({ json: { enabled: view.enabled } });
     }
     expect(route.request().method()).toBe("POST");
@@ -158,7 +158,7 @@ test("autopiloto editorial exibe controles funcionais, referências e rascunho n
     eligibility.getByText("Restrição de direitos · 3"),
   ).toBeVisible();
   await page.getByRole("button", { name: "Ativar automação" }).click();
-  await expect(page.getByText("13/11/2026, 10:00")).toBeVisible();
+  await expect(page.getByText("13/11/2026, 08:00")).toBeVisible();
   await page.getByRole("button", { name: "Executar agora" }).click();
   const history = page.getByRole("region", { name: "Histórico editorial" });
   await expect(
@@ -180,7 +180,7 @@ test("autopiloto editorial exibe controles funcionais, referências e rascunho n
   ).toBeVisible();
   await page.getByRole("button", { name: "Homologar agora" }).click();
   await expect(history.getByText(/· Homologação/)).toBeVisible();
-  await expect(page.getByText("13/11/2026, 10:00")).toBeVisible();
+  await expect(page.getByText("13/11/2026, 08:00")).toBeVisible();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);

@@ -403,7 +403,7 @@ export default function EditorialAutopilot() {
               </dd>
             </div>
             <div>
-              <dt>Próxima execução · Fortaleza</dt>
+              <dt>Próxima entrega prevista · Fortaleza</dt>
               <dd>
                 {data.nextExecution ? editorialDate(data.nextExecution) : "—"}
               </dd>
@@ -454,7 +454,8 @@ export default function EditorialAutopilot() {
               Atualizar reserva
             </button>
             <p>
-              Reserva reavaliada às 06h. A execução editorial começa às 10h de
+              De segunda a sexta, a reserva é reavaliada às 06h, a preparação
+              começa às 07h e a entrega ao Studio é prevista para as 08h de
               Fortaleza.
             </p>
             {!data.reserve?.length && (

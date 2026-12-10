@@ -185,7 +185,8 @@ const payloadDigest = async (payload: string) =>
   )
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
-const editorialStart = (date: string) => Date.parse(date + "T10:00:00-03:00");
+const editorialStart = (date: string) => Date.parse(date + "T08:00:00-03:00");
+const editorialPreparation = (date: string) => editorialStart(date) - 3600000;
 const editorialWeekday = (date: string) => {
   const weekday = new Date(date + "T12:00:00Z").getUTCDay();
   return weekday >= 1 && weekday <= 5;
@@ -844,7 +845,8 @@ export async function runEditorialQueue(
     WHERE id=(SELECT id FROM editorial_autopilot_runs r WHERE r.lease_until<=?
       AND ((r.next_at<=? AND (r.attempts<? OR (r.status='scheduled' AND
             (r.payload IS NOT NULL OR r.draft_json IS NOT NULL OR r.reason IN ('sources','sources_exhausted')))
-             OR (r.status='validating' AND r.draft_json IS NOT NULL)))
+             OR (r.status='validating' AND r.draft_json IS NOT NULL)
+             OR (r.status='sending' AND r.payload IS NOT NULL AND r.delivery_started IS NULL)))
         OR (r.status='failed' AND r.reason IN ('sources','sources_exhausted') AND r.next_at IS NULL AND EXISTS (
           SELECT 1 FROM synopsis_evidence_cache e
           JOIN sources s ON s.id=e.source_id
@@ -1355,10 +1357,15 @@ export async function runEditorialQueue(
       );
       const findingsJson = diagnostics(findings);
       await update("diagnostics=?", findingsJson);
-      if (findings.some(({ rule }) => criticalEditorialRules.has(rule)))
+      // A daily draft can reach the reviewer with unsupported claims flagged.
+      // Local security, provenance and contract checks still block the transfer.
+      if (
+        findings.some(({ rule }) =>
+          criticalEditorialRules.has(rule) &&
+          !(scheduledDaily && rule === "unsupported_claim"),
+        )
+      )
         return await reject("critical", findings);
-      if (scheduledDaily && findings.length)
-        return await reject("verification", findings);
 
       let approvedPayload: EditorialArticle;
       try {
@@ -1487,7 +1494,11 @@ export async function scheduledEditorial(
   if (!available(env)) return;
   const date = editorialDay(scheduledTime);
   if (date !== editorialDay(at) || !editorialWeekday(date)) return;
-  if (Math.floor(scheduledTime / 60000) === editorialStart(date) / 60000)
+  const minute = Math.floor(scheduledTime / 60000);
+  if (
+    minute === editorialPreparation(date) / 60000 ||
+    minute === editorialStart(date) / 60000
+  )
     await enqueue(env, scheduledTime, true);
   await runEditorialQueue(env, at);
 }
