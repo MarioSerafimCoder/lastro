@@ -4,20 +4,30 @@ export type IntelligenceCatalogue = {
   articles: any[]; strategy: any; contentHash: string | null; nextCursor: string | null;
   coverage: { complete: boolean; truncated: boolean; returnedRows: number; totalKnown: number | null; canonicalLinksVerified: boolean };
   fetchedAt: string | null; snapshotIds: string[];
+  snapshotRefs: Array<{ id: string; fetchedAt: number; expiresAt: number }>;
 };
 
 /** Joins only Studio projection pages that share one content hash and form a contiguous page sequence. */
-export async function loadIntelligenceCatalogue(env: Env): Promise<IntelligenceCatalogue> {
-  const { results } = await env.DB.prepare(
-    "SELECT id,body_json,fetched_at FROM analytics_cache WHERE id LIKE 'intel:v1:studio:studio_context:%' AND error IS NULL ORDER BY fetched_at DESC LIMIT 200",
-  ).all<{ id: string; body_json: string; fetched_at: number }>();
-  const groups = new Map<string, Array<{ id: string; data: any; fetchedAt: number }>>();
+export async function loadIntelligenceCatalogue(env: Env, freshAt?: number): Promise<IntelligenceCatalogue> {
+  const from = "FROM analytics_cache WHERE id GLOB 'intel:v1:studio:studio_context:*' AND error IS NULL";
+  const snapshotRows = freshAt === undefined
+    ? env.DB.prepare(`SELECT id,body_json,fetched_at,next_at ${from} ORDER BY fetched_at DESC LIMIT 200`)
+    : env.DB.prepare(`SELECT id,CASE WHEN length(CAST(body_json AS BLOB))<=48000 THEN body_json END body_json,fetched_at,next_at
+      ${from} AND fetched_at BETWEEN ? AND ? AND next_at>? ORDER BY fetched_at DESC,id LIMIT 11`)
+      .bind(freshAt - 86400000, freshAt, freshAt);
+  const { results } = await snapshotRows.all<{ id: string; body_json: string | null; fetched_at: number; next_at: number }>();
+  const groups = new Map<string, Array<{ id: string; data: any; fetchedAt: number; expiresAt: number }>>();
+  let oversized = false;
   for (const row of results) {
     try {
+      if (!row.body_json) {
+        if (freshAt !== undefined) oversized = true;
+        continue;
+      }
       const data = JSON.parse(row.body_json)?.data;
       if (data?.version !== "studio-intelligence-1.0" || typeof data.contentHash !== "string" || !Array.isArray(data.articles) || data.articles.length > 50) continue;
       const group = groups.get(data.contentHash) ?? [];
-      group.push({ id: row.id, data, fetchedAt: row.fetched_at });
+      group.push({ id: row.id, data, fetchedAt: row.fetched_at, expiresAt: row.next_at });
       groups.set(data.contentHash, group);
     } catch { /* Ignore malformed or legacy cache rows. */ }
   }
@@ -43,8 +53,9 @@ export async function loadIntelligenceCatalogue(env: Env): Promise<IntelligenceC
   return {
     articles: [...unique.values()].slice(0, 500), strategy, contentHash: ordered[0]?.data.contentHash ?? null,
     nextCursor: terminal?.data.nextCursor ?? null,
-    coverage: { complete, truncated, returnedRows: unique.size, totalKnown: Number.isInteger(totalKnown) ? totalKnown : null, canonicalLinksVerified: ordered.every((item) => item.data.coverage?.canonicalLinksVerified === true) },
+    coverage: { complete: complete && !oversized && (freshAt === undefined || results.length <= 10), truncated, returnedRows: unique.size, totalKnown: Number.isInteger(totalKnown) ? totalKnown : null, canonicalLinksVerified: ordered.every((item) => item.data.coverage?.canonicalLinksVerified === true) },
     fetchedAt: maxFetchedAt ? new Date(maxFetchedAt).toISOString() : null,
     snapshotIds: ordered.map((item) => item.id).slice(0, 10),
+    snapshotRefs: ordered.slice(0, 10).map(({ id, fetchedAt, expiresAt }) => ({ id, fetchedAt, expiresAt })),
   };
 }

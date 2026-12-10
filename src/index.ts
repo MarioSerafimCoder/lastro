@@ -174,8 +174,8 @@ import { radarStatus } from "./radar";
 import { createPackage, generatePrompt } from "./research";
 import { normalizeCandidate, folded } from "./normalize";
 import { evaluate, prefilter, matchedTopics } from "./quality";
-import { intelligenceFiltersSchema, classificationInputSchema, insightDecisionSchema } from "../packages/contracts/intelligence";
-import { intelligenceConversions, intelligenceOverview, intelligenceSearch, readIntelligenceSource, refreshIntelligence } from "./intelligence";
+import { audienceDimensionSchema, intelligenceFiltersSchema, classificationInputSchema, insightDecisionSchema } from "../packages/contracts/intelligence";
+import { intelligenceAudience, intelligenceConversions, intelligenceOverview, intelligenceSearch, readIntelligenceSource, refreshIntelligence } from "./intelligence";
 import { loadIntelligenceCatalogue } from "./intelligence-catalogue";
 import { runIntelligenceRealtime } from "./intelligence-sources";
 import { scheduleIntelligence } from "./intelligence";
@@ -479,6 +479,10 @@ const intelligenceFilters = (query: Record<string, string | undefined>) =>
 app.get("/api/intelligence/overview", async (c) =>
   c.json(await intelligenceOverview(c.env, intelligenceFilters(c.req.query()))),
 );
+app.get("/api/intelligence/audience", async (c) =>
+  c.json(await intelligenceAudience(c.env,
+    audienceDimensionSchema.parse(c.req.query("dimension")), intelligenceFilters(c.req.query()))),
+);
 app.get("/api/intelligence/insights", async (c) => {
   const overview = await intelligenceOverview(c.env, intelligenceFilters(c.req.query()));
   const state = overview.insights.length ? "available" : [overview.sources.ga4.state, overview.sources.gsc.state].includes("quota_blocked") ? "quota_blocked" : "insufficient";
@@ -583,8 +587,9 @@ app.post("/api/intelligence/insights/:id/decision", async (c) => {
 });
 app.post("/api/intelligence/refresh", bodyLimit({ maxSize: 4096 }), async (c) => {
   if (c.req.header("Origin") !== new URL(c.req.url).origin) throw new ApiFault(403, "origin_forbidden", "Origem não autorizada.");
-  const input = await json(c, z.object({ filters: intelligenceFiltersSchema, section: z.enum(["overview", "content", "search", "conversions", "article"]), articleId: z.string().max(180).optional() }).strict());
-  return c.json(await refreshIntelligence(c.env, input.filters, input.section), 202);
+  const input = await json(c, z.object({ filters: intelligenceFiltersSchema, section: z.enum(["overview", "content", "search", "conversions", "article", "audience"]), articleId: z.string().max(180).optional(), audience: audienceDimensionSchema.optional() }).strict()
+    .refine((value) => (value.section === "audience") === !!value.audience));
+  return c.json(await refreshIntelligence(c.env, input.filters, input.section, Date.now(), input.audience), 202);
 });
 app.post("/api/intelligence/realtime", bodyLimit({ maxSize: 2048 }), async (c) => {
   if (c.req.header("Origin") !== new URL(c.req.url).origin) throw new ApiFault(403, "origin_forbidden", "Origem não autorizada.");

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import type { IntelligenceState } from "../../../packages/contracts/intelligence";
+import type { AudienceDimension, IntelligenceState } from "../../../packages/contracts/intelligence";
 import { EmptyPanel, EvidenceNote, MetricCard, SectionIntro, SourceState } from "./intelligence-components";
+import IntelligenceAudience from "./IntelligenceAudience";
 import "./intelligence.css";
 
 type Metric = { id: string; source: string; unit: string; value: number | null; state: IntelligenceState };
-type Overview = { generatedAt: string; filters: { days: number; scope: string; start?: string; end?: string }; metrics: Metric[]; sources: Record<string, { state: string; fetchedAt: string | null; stale: boolean; errorCode: string | null }>; comparisons?: Array<{ source: string; metric: string; current: number | null; previous: number | null; absoluteChange: number | null; relativeChange: number | null; state: string; currentPeriod: { start: string; end: string } }>; insights: unknown[]; realtime: { state: string; reason: string } };
+type Overview = { generatedAt: string; filters: { days: number; scope: string; start?: string; end?: string }; metrics: Metric[]; newUsers?: number | null; sources: Record<string, { state: string; fetchedAt: string | null; stale: boolean; errorCode: string | null }>; comparisons?: Array<{ source: string; metric: string; current: number | null; previous: number | null; absoluteChange: number | null; relativeChange: number | null; state: string; currentPeriod: { start: string; end: string } }>; insights: unknown[]; realtime: { state: string; reason: string } };
 type Panel = { state: string; items?: Array<any>; decisions?: Record<string, { revision: number; action: string; reason: string; decided_at: number }>; ranking?: Array<any>; metricSource?: any; sourceSnapshots?: Array<any>; events?: Array<{ name: string; value: number | null; state: string; reason: string; observedDays?: number }>; coverage?: { complete: boolean; reason: string }; aggregation?: string; limitations?: string[] };
 const metricTitles: Record<string, string> = { active_users: "Usuários ativos", sessions: "Sessões", views: "Visualizações", engagement_rate: "Engajamento", search_clicks: "Cliques orgânicos", generate_lead: "Evento generate_lead" };
 const format = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
@@ -39,11 +40,11 @@ export default function Intelligence() {
     window.addEventListener("hashchange", alignHash); if (location.hash) requestAnimationFrame(alignHash);
     return () => { active = false; controller.abort(); window.removeEventListener("hashchange", alignHash); };
   }, [query, refreshNonce]);
-  async function refresh(section = "overview") {
+  async function refresh(section = "overview", audience?: AudienceDimension) {
     if (refreshing) return;
     setRefreshing(true); setRefreshMessage("");
     try {
-      const response = await fetch("/api/intelligence/refresh", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filters: { days, scope, ...(customPeriodValid ? { start: customStart, end: customEnd } : {}) }, section }) });
+      const response = await fetch("/api/intelligence/refresh", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filters: { days, scope, ...(customPeriodValid ? { start: customStart, end: customEnd } : {}) }, section, ...(audience ? { audience } : {}) }) });
       const value = await response.json();
       if (!response.ok) throw new Error(value?.error?.message ?? "Não foi possível solicitar atualização.");
       const sourceNames: Record<string, string> = { ga4: "GA4", gsc: "Search Console", studio: "Studio" };
@@ -89,14 +90,15 @@ export default function Intelligence() {
     </div>
     {refreshMessage && <p className="intel-feedback" role="status">{refreshMessage}</p>}
     {error && <div className="intel-error" role="alert"><strong>Não foi possível ler a Inteligência.</strong><p>{error}</p><button className="secondary-button" onClick={() => setRefreshNonce((value) => value + 1)}>Tentar novamente</button></div>}
-    <nav className="intel-section-nav" aria-label="Seções de inteligência">{[["visao-geral","Visão geral"],["conteudo","Conteúdo e interesses"],["busca","Busca orgânica"],["estrategia","Inteligência estratégica"],["conversao","Conversão"]].map(([id,label]) => <a key={id} href={`#${id}`}>{label}</a>)}</nav>
+    <nav className="intel-section-nav" aria-label="Seções de inteligência">{[["visao-geral","Visão geral"],["audiencia","Audiência"],["conteudo","Conteúdo e interesses"],["busca","Busca orgânica"],["estrategia","Inteligência estratégica"],["conversao","Conversão"]].map(([id,label]) => <a key={id} href={`#${id}`}>{label}</a>)}</nav>
     <div className="intel-upstream-status" aria-live="polite"><span>{busy ? "Lendo snapshots" : "Fontes"}</span><span>GA4 <SourceState state={overview?.sources.ga4.state ?? "pending"} /></span><span>GSC <SourceState state={overview?.sources.gsc.state ?? "pending"} /></span><span>Studio <SourceState state={overview?.sources.studio.state ?? "pending"} /></span><span className="intel-updated">Atualizado {overview?.generatedAt ? new Date(overview.generatedAt).toLocaleString("pt-BR") : "—"}</span></div>
 
     <section id="visao-geral" className="intel-section">
       <SectionIntro eyebrow="01 / LEITURA DO SITE" title="Visão geral">Acompanhe audiência, visibilidade e os limites de cobertura sem misturar universos de medição.</SectionIntro>
       <div className="intel-metrics">{["active_users","sessions","views","engagement_rate","search_clicks","generate_lead"].map((id) => { const m = value(id); const metricValue = id === "engagement_rate" && m?.value !== null && m?.value !== undefined ? m.value * 100 : m?.value ?? null; return <MetricCard key={id} title={metricTitles[id]} value={metricValue} unit={id === "engagement_rate" && metricValue !== null ? "%" : ""} state={m?.state ?? "pending"} note={metricNotes[id]} />; })}</div>
       <div className="intel-detail-grid">
-        <article className="intel-panel"><h3>Audiência</h3><p className="intel-panel-lead">Detalhes ficam na granularidade nativa da propriedade.</p><dl><div><dt>Novos e recorrentes</dt><dd>Condicionados à ampliação compatível GA4</dd></div><div><dt>Tempo de engajamento</dt><dd>Não é tempo de leitura do artigo</dd></div><div><dt>Em tempo real</dt><dd><SourceState state="conditioned" /> · stream exclusivo não confirmado</dd></div></dl></article>
+        <IntelligenceAudience query={query} newUsers={overview?.newUsers}
+          disabled={refreshing || busy || Boolean(customError)} onRefresh={(dimension) => refresh("audience", dimension)} />
         <article className="intel-panel"><h3>Comparação</h3>{overview?.comparisons?.some((item) => item.state === "available") ? <div className="intel-comparisons">{overview.comparisons.filter((item) => item.state === "available").map((item) => { const max = Math.max(item.current ?? 0, item.previous ?? 0, 1); const currentWidth = Math.max(2, (item.current ?? 0) / max * 100); const previousWidth = Math.max(2, (item.previous ?? 0) / max * 100); return <div className="intel-comparison" key={`${item.source}:${item.metric}`}><div className="intel-comparison-title"><strong>{item.source === "ga4" ? "Sessões GA4" : "Impressões GSC"}</strong><span>{item.absoluteChange! >= 0 ? "+" : ""}{format.format(item.absoluteChange!)}{item.relativeChange === null ? " · base anterior zero" : ` · ${(item.relativeChange * 100).toFixed(1)}%`}</span></div><div className="intel-compare-row"><small>Atual</small><i aria-label={`Atual ${item.current}`} style={{ width: `${currentWidth}%` }} /><b>{format.format(item.current!)}</b></div><div className="intel-compare-row"><small>Anterior</small><i aria-label={`Anterior ${item.previous}`} style={{ width: `${previousWidth}%` }} /><b>{format.format(item.previous!)}</b></div><small className="intel-compare-period">{item.currentPeriod.start} – {item.currentPeriod.end} · comparado na mesma fonte</small></div>; })}</div> : <EmptyPanel title="Sem comparação disponível" >Uma variação só aparece com snapshots completos, filtros e janelas equivalentes.</EmptyPanel>}</article>
       </div>
       <EvidenceNote>GA4 usa timezone da propriedade; Search Console usa America/Los_Angeles e pode encerrar em D−3. Os períodos permanecem identificados por fonte.</EvidenceNote>

@@ -1,13 +1,20 @@
 import type { Env } from "./env";
 import { readBounded } from "./connectors";
 import { analyticsAccessToken } from "./analytics";
-import { searchConsoleAccessToken } from "./search-console";
+import { safeSearchQuery, searchConsoleAccessToken, validSearchMetrics } from "./search-console";
+import { canonicalPage } from "./intelligence-normalize";
 import { attestIntelligenceGa4Quota, loadGa4Compatibility, reserveIntelligenceQuota, saveGa4Compatibility } from "./intelligence-store";
 import { ApiFault } from "./errors";
 import { sha256 } from "./hash";
 
 export type DateRange = { start: string; end: string };
-type GaQueryId = "ga_overview" | "ga_daily" | "ga_pages" | "ga_article_daily" | "ga_events" | "ga_event_daily";
+export const audienceQueries = {
+  acquisition: "ga_acquisition", country: "ga_country", city: "ga_city",
+  device: "ga_device", landing: "ga_landing", language: "ga_browser_language",
+  returning: "ga_returning",
+} as const;
+export type AudienceQuery = typeof audienceQueries[keyof typeof audienceQueries];
+type GaQueryId = "ga_overview" | "ga_daily" | "ga_pages" | "ga_article_daily" | "ga_events" | "ga_event_daily" | AudienceQuery;
 type GscQueryId = "gsc_total" | "gsc_daily" | "gsc_pages" | "gsc_queries" | "gsc_query_page" | "gsc_query_daily" | "gsc_query_page_stratified";
 const eventNames = ["service_view", "contact_click", "whatsapp_click", "form_start", "generate_lead", "blog_to_service"] as const;
 const gaTemplates: Record<GaQueryId, { dimensions: string[]; metrics: string[]; limit: number }> = {
@@ -17,6 +24,13 @@ const gaTemplates: Record<GaQueryId, { dimensions: string[]; metrics: string[]; 
   ga_article_daily: { dimensions: ["date", "hostName", "pagePath"], metrics: ["screenPageViews"], limit: 1000 },
   ga_events: { dimensions: ["eventName"], metrics: ["eventCount"], limit: 6 },
   ga_event_daily: { dimensions: ["date", "eventName"], metrics: ["eventCount"], limit: 250 },
+  ga_acquisition: { dimensions: ["sessionSourceMedium", "sessionDefaultChannelGroup"], metrics: ["sessions", "engagedSessions", "engagementRate", "activeUsers"], limit: 250 },
+  ga_country: { dimensions: ["countryId", "country"], metrics: ["activeUsers", "sessions", "screenPageViews"], limit: 250 },
+  ga_city: { dimensions: ["countryId", "cityId", "city"], metrics: ["activeUsers", "sessions"], limit: 250 },
+  ga_device: { dimensions: ["deviceCategory"], metrics: ["activeUsers", "sessions", "screenPageViews"], limit: 250 },
+  ga_landing: { dimensions: ["landingPage"], metrics: ["sessions", "engagedSessions", "engagementRate"], limit: 250 },
+  ga_browser_language: { dimensions: ["languageCode"], metrics: ["activeUsers", "sessions"], limit: 250 },
+  ga_returning: { dimensions: [], metrics: ["totalUsers"], limit: 1 },
 };
 const gscDimensions: Record<GscQueryId, string[]> = {
   gsc_total: [], gsc_daily: ["date"], gsc_pages: ["page"], gsc_queries: ["query"], gsc_query_page: ["query", "page"],
@@ -33,6 +47,7 @@ export function checkIntelligenceCompatibility(source: "ga4" | "gsc", queryId: s
 function ga4DimensionFilter(queryId: string) {
   const expressions: unknown[] = [hostnameFilter];
   if (queryId === "ga_events" || queryId === "ga_event_daily") expressions.push({ filter: { fieldName: "eventName", inListFilter: { values: [...eventNames], caseSensitive: true } } });
+  if (queryId === "ga_returning") expressions.push({ filter: { fieldName: "newVsReturning", stringFilter: { matchType: "EXACT", value: "returning" } } });
   return { andGroup: { expressions } };
 }
 async function ga4CompatibilityHash(queryId: GaQueryId) {
@@ -109,17 +124,19 @@ export async function runIntelligenceGa4(env: Env, queryId: string, range: DateR
     const limited = limitedState(report);
     if (limited) return { state: limited.state, data: null, errorCode: limited.reason };
     if (!validGaReport(report, template)) return { state: "error" as const, data: null, errorCode: "ga4_schema_mismatch" };
-    if (["ga_pages", "ga_article_daily", "ga_event_daily"].includes(queryId) && report.rows.length === template.limit) return { state: "insufficient" as const, data: report, errorCode: "row_limit", coverage: { complete: false, truncated: true, rowCount: null, returnedRows: report.rows.length, limitations: ["A resposta atingiu o limite fixo de linhas; regras que exigem completude foram suspensas."] } };
-    return { state: report.rows.length ? "available" as const : "confirmed_zero" as const, data: report, errorCode: null };
+    const { dimensionHeaders, metricHeaders, rows, rowCount } = report;
+    const data = { dimensionHeaders, metricHeaders, rows, rowCount };
+    const bounded = ["ga_pages", "ga_article_daily", "ga_event_daily"].includes(queryId) ||
+      (template.dimensions.length > 0 && Object.values(audienceQueries).some((query) => query === queryId));
+    if (bounded && (rowCount > rows.length || (rowCount === undefined && rows.length === template.limit)))
+      return { state: "insufficient" as const, data, errorCode: "row_limit", coverage: { complete: false, truncated: true, rowCount: Number.isSafeInteger(rowCount) ? rowCount : null, returnedRows: rows.length, limitations: ["A resposta atingiu o limite fixo de linhas; regras que exigem completude foram suspensas."] } };
+    return { state: rows.length ? "available" as const : "confirmed_zero" as const, data, errorCode: null };
   } catch (error) {
     const code = error instanceof ApiFault ? error.code : error instanceof Error && error.name === "TimeoutError" ? "timeout" : "ga4_unavailable";
     return { state: code.includes("quota") ? "quota_blocked" as const : "unavailable" as const, data: null, errorCode: code.slice(0, 80) };
   }
 }
 
-function validGscRows(rows: any, dimensions: string[]) {
-  return Array.isArray(rows) && rows.length <= 250 && rows.every((row) => Array.isArray(row.keys) && row.keys.length === dimensions.length && [row.clicks, row.impressions, row.ctr, row.position].every((value) => Number.isFinite(Number(value)) && Number(value) >= 0) && (Number(row.impressions) > 0 || (Number(row.clicks) === 0 && Number(row.ctr) === 0)));
-}
 export async function runIntelligenceGsc(env: Env, queryId: string, range: DateRange) {
   if (!Object.hasOwn(gscDimensions, queryId)) throw new ApiFault(400, "intelligence_query_invalid", "Consulta Search Console não permitida.");
   const reserved = await reserveIntelligenceQuota(env, "gsc", 1);
@@ -127,21 +144,53 @@ export async function runIntelligenceGsc(env: Env, queryId: string, range: DateR
   try {
     const token = await searchConsoleAccessToken(env);
     const dimensions = gscDimensions[queryId as GscQueryId];
+    const limit = dimensions.length ? 250 : 1;
     const body: Record<string, unknown> = {
-      startDate: range.start, endDate: range.end, dimensions, aggregationType: "byPage", rowLimit: 250,
-      dimensionFilterGroups: [{ filters: [{ dimension: "page", operator: "includingRegex", expression: pageRegex }] }],
+      startDate: range.start, endDate: range.end, dimensions, type: "web", dataState: "final",
+      aggregationType: "auto", rowLimit: limit,
+      dimensionFilterGroups: [{ groupType: "and", filters: [{ dimension: "page", operator: "includingRegex", expression: pageRegex }] }],
     };
     const response = await fetch("https://www.googleapis.com/webmasters/v3/sites/" + encodeURIComponent("sc-domain:marioserafim.com.br") + "/searchAnalytics/query", {
       method: "POST", redirect: "manual", signal: AbortSignal.timeout(10000),
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     if (!response.ok) { await response.body?.cancel(); return { state: response.status === 429 ? "quota_blocked" as const : "unavailable" as const, data: null, errorCode: response.status === 429 ? "provider_quota" : "gsc_unavailable" }; }
-    const rows = JSON.parse(await readBounded(response, 262144));
-    if (!validGscRows(rows, dimensions)) return { state: "error" as const, data: null, errorCode: "gsc_schema_mismatch" };
-    if (rows.length === 250) return { state: "insufficient" as const, data: { aggregation: "byPage", dimensions, rows }, errorCode: "row_limit", coverage: { complete: false, truncated: true, rowCount: null, returnedRows: rows.length, limitations: ["Search Console retornou o limite de linhas; nenhuma regra que exige completude usa este snapshot."] } };
-    const queryRows = ["gsc_queries", "gsc_query_page", "gsc_query_daily", "gsc_query_page_stratified"].includes(queryId);
-    return { state: rows.length ? "available" as const : "confirmed_zero" as const, data: { aggregation: "byPage", dimensions, rows }, errorCode: null,
-      ...(queryRows ? { coverage: { complete: false, truncated: false, rowCount: null, returnedRows: rows.length, limitations: ["A cobertura de consultas do Search Console é parcial, inclusive abaixo do limite de linhas."] } } : {}) };
+    const report = JSON.parse(await readBounded(response, 262144));
+    const invalid = { state: "error" as const, data: null, errorCode: "gsc_schema_mismatch" };
+    if (report?.responseAggregationType !== "byPage" ||
+      (report.rows !== undefined && (!Array.isArray(report.rows) || report.rows.length > limit))) return invalid;
+    const rawRows: unknown[] = report.rows ?? [];
+    const rows = [];
+    let privateQueries = false;
+    const queryIndex = dimensions.indexOf("query"), pageIndex = dimensions.indexOf("page");
+    for (const row of rawRows) {
+      if (!validSearchMetrics(row)) return invalid;
+      const keys = (row as { keys?: unknown }).keys ?? (dimensions.length === 0 ? [] : null);
+      if (!Array.isArray(keys) || keys.length !== dimensions.length || keys.some((key) => typeof key !== "string"))
+        return invalid;
+      if (queryIndex >= 0 && !safeSearchQuery(keys[queryIndex])) {
+        privateQueries = true;
+        continue;
+      }
+      if (pageIndex >= 0 && canonicalPage(keys[pageIndex]).pageKey !== keys[pageIndex]) continue;
+      const { clicks, impressions, ctr, position } = row;
+      rows.push({ keys, clicks, impressions, ctr, position });
+    }
+    const data = { aggregation: "byPage", dimensions, rows };
+    const truncated = limit > 1 && rawRows.length === limit;
+    const coverage = {
+      complete: !truncated && queryIndex < 0 && rows.length === rawRows.length,
+      truncated, rowCount: null, returnedRows: rows.length,
+      limitations: [
+        ...(queryIndex >= 0 ? ["A cobertura de consultas do Search Console é parcial."] : []),
+        ...(rows.length < rawRows.length ? ["Dimensões privadas ou fora do escopo foram omitidas."] : []),
+        ...(truncated ? ["Search Console retornou o limite de linhas."] : []),
+      ],
+    };
+    if (truncated) return { state: "insufficient" as const, data, errorCode: "row_limit", coverage };
+    const state = rows.length ? "available" as const : privateQueries ? "privacy" as const :
+      coverage.complete ? "confirmed_zero" as const : "insufficient" as const;
+    return { state, data, errorCode: null, coverage };
   } catch (error) {
     const code = error instanceof ApiFault ? error.code : error instanceof Error && error.name === "TimeoutError" ? "timeout" : "gsc_unavailable";
     return { state: code.includes("quota") ? "quota_blocked" as const : "unavailable" as const, data: null, errorCode: code.slice(0, 80) };

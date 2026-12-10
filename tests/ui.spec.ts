@@ -2646,6 +2646,8 @@ test("Busca única no topo abre resultados no Radar sem controles de filtro", as
 
 test("Fase 05C: Inteligência apresenta evidência sintética, revisão humana e alias em desktop/mobile", async ({ page }) => {
   await mockApi(page);
+  let audienceReads = 0;
+  let audienceRequested = "";
   const syntheticInsight = {
     id: "R01:ga4:fixture", ruleId: "R01", ruleVersion: "rules-1", maturity: "initial",
     evidenceIds: ["ga4:fixture", "ga4:fixture:totals"],
@@ -2661,6 +2663,18 @@ test("Fase 05C: Inteligência apresenta evidência sintética, revisão humana e
   };
   await page.route("**/api/intelligence/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/audience")) {
+      audienceReads++;
+      const dimension = new URL(route.request().url()).searchParams.get("dimension");
+      return route.fulfill({ json: { state: "available", stale: false,
+        items: [{ label: dimension === "city" ? "Fortaleza · BR" : "Organic Search", activeUsers: 5, sessions: 7, engagementRate: null, totalUsers: null }],
+        coverage: { complete: dimension !== "city", omitted: dimension === "city" ? 1 : 0 },
+      } });
+    }
+    if (path.endsWith("/refresh") && route.request().method() === "POST") {
+      audienceRequested = route.request().postDataJSON().audience;
+      return route.fulfill({ status: 202, json: { state: "pending", jobs: [{ source: "ga4", state: "pending" }] } });
+    }
     if (path.endsWith("/decision") && route.request().method() === "POST") return route.fulfill({ json: { id: syntheticInsight.id, revision: 1, action: route.request().postDataJSON().action, decided_at: Date.now() } });
     if (path.endsWith("/overview")) return route.fulfill({ json: {
       version: "intelligence-1.0", generatedAt: "2026-12-09T12:00:00.000Z", filters: { days: 28, scope: "all" },
@@ -2686,6 +2700,15 @@ test("Fase 05C: Inteligência apresenta evidência sintética, revisão humana e
   await expect(page.getByRole("button", { name: "Oportunidades", exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Conteúdo e interesses" })).toBeVisible();
   await expect(page.getByText(/Métricas condicionadas: canonical público não verificado/)).toBeVisible();
+  expect(audienceReads).toBe(0);
+  await page.getByText("Recortes de audiência").click();
+  await expect(page.getByText("Organic Search", { exact: true })).toBeVisible();
+  await page.getByRole("combobox", { name: "Recorte", exact: true }).selectOption("city");
+  await expect(page.getByText("Fortaleza · BR", { exact: true })).toBeVisible();
+  await expect(page.getByText("Cidades com menos de cinco usuários ativos são omitidas.")).toBeVisible();
+  await page.getByRole("button", { name: "Solicitar atualização", exact: true }).click();
+  await expect.poll(() => audienceRequested).toBe("city");
+  await page.getByText("Recortes de audiência").click();
   await page.evaluate(() => { const main = document.querySelector("main#main"); if (main) main.scrollTop = 0; });
   await mkdir(".wrangler/intelligence-preview", { recursive: true });
   await page.screenshot({ path: ".wrangler/intelligence-preview/desktop-fixture.png", animations: "disabled" });

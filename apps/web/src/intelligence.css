@@ -24,4 +24,17 @@
     flex-basis: 100%;
   }
 }
+.intel-audience summary {
+  cursor: pointer;
+  padding-block: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.intel-audience-controls {
+  justify-content: flex-start;
+  margin-block: 10px 16px;
+}
+.intel-audience .intel-note {
+  min-height: 0;
+}
 @media(prefers-reduced-motion:reduce){.intelligence *{scroll-behavior:auto!important;animation:none!important;transition:none!important}}

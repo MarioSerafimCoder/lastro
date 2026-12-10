@@ -7,6 +7,8 @@ export const intelligenceStates = [
 export const evidenceLevels = ["insufficient", "initial", "repeated", "strategic"] as const;
 export const scopes = ["all", "portfolio", "blog", "services", "projects"] as const;
 export const clusters = ["C1", "C2", "C3", "C4"] as const;
+export const audienceDimensionSchema = z.enum(["acquisition", "country", "city", "device", "landing", "language", "returning"]);
+export type AudienceDimension = z.infer<typeof audienceDimensionSchema>;
 export const intelligenceSourceSchema = z.enum(["ga4", "gsc", "studio", "derived"]);
 export const periodSchema = z.object({
   start: z.iso.date(), end: z.iso.date(), timeZone: z.string().min(1).max(64),

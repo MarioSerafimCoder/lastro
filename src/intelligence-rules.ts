@@ -51,6 +51,7 @@ export type RuleUpdateComparison = {
 };
 export type AdvancedRuleInput = {
   currentPeriod: RulePeriod; previousPeriod: RulePeriod; context: RuleEvidenceContext;
+  recommendationContext?: RuleEvidenceContext;
   ga4Periods?: { current: RulePeriod; previous: RulePeriod }; gscPeriods?: { current: RulePeriod; previous: RulePeriod };
   articles: RuleArticle[]; articlesComplete: boolean; draftsAndReservationsComplete: boolean;
   strategyComplete: boolean; intentAssignmentsComplete: boolean; keywordCorpusComplete: boolean; keywords: RuleKeyword[];
@@ -87,7 +88,8 @@ function coverage(context: RuleEvidenceContext, only?: IntelligenceSource[]) {
 }
 function sourcesReady(context: RuleEvidenceContext, sources: IntelligenceSource[], requireComplete = true) {
   const rows = context.snapshots.filter((item) => sources.includes(item.source));
-  return rows.length > 0 && rows.every((item) => expectedSourceStates.has(item.state) && !item.stale && !item.privacy && !item.sampled && !item.truncated && (!requireComplete || item.complete));
+  return sources.every((source) => rows.some((item) => item.source === source)) &&
+    rows.every((item) => expectedSourceStates.has(item.state) && !item.stale && !item.privacy && !item.sampled && !item.truncated && (!requireComplete || item.complete));
 }
 function makeEvidence(args: {
   context: RuleEvidenceContext; periods: RulePeriod[]; rowKeys: string[]; values: Record<string, number | string | boolean | null>;
@@ -260,22 +262,26 @@ export function deriveEditorialRuleInsights(input: AdvancedRuleInput): Intellige
   }
 
   // R05: observed page demand plus a distinct, approved brief in a complete catalogue.
-  if (input.articlesComplete && input.strategyComplete && input.intentAssignmentsComplete && input.recentAnglesComplete && sourcesReady(context, ["ga4", "studio"])) {
+  const recommendationContext = input.recommendationContext ?? context;
+  if (ga28 && gsc28 && input.articlesComplete && input.strategyComplete && input.intentAssignmentsComplete && input.recentAnglesComplete && sourcesReady(recommendationContext, ["ga4", "studio"])) {
+    const queryEvidenceReady = sourcesReady(recommendationContext, ["gsc"], false);
+    const articleSubtopics = new Set(published.flatMap((item) => item.subtopicIds ?? []));
     for (const article of published) {
       if (!validCanonical(article) || !article.cluster || !article.topicId || !article.publishedAt || dayNumber(currentPeriod.start) - dayNumber(isoDay(article.publishedAt)!) < 28) continue;
       const metric = input.pageMetrics.find((item) => item.pageKey === article.pageKey);
       if (!metric || metric.views < 50 || metric.activeUsers < 10) continue;
-      const related = input.pageQueryTotals.filter((item) => item.pageKey === article.pageKey && item.intentGroupId !== null && article.intentGroupIds.includes(item.intentGroupId));
+      const related = queryEvidenceReady
+        ? input.pageQueryTotals.filter((item) => item.pageKey === article.pageKey && item.intentGroupId !== null && article.intentGroupIds.includes(item.intentGroupId))
+        : [];
       const queryImpressions = related.reduce((sum, item) => sum + item.impressions, 0);
       const strategicOnly = related.length === 0;
       if (queryImpressions < 50 && !strategicOnly) continue;
-      const articleSubtopics = new Set(published.flatMap((item) => item.subtopicIds ?? []));
-      const brief = input.briefs.find((item) => item.cluster === article.cluster && item.intentGroupId && item.intentGroupId !== article.intentGroupIds[0] && item.subtopicId && !articleSubtopics.has(item.subtopicId) && item.angle && !input.recentAngles.some((recent) => (recent.briefId && recent.briefId === item.id) || (recent.angleId && recent.angleId === item.angleId)));
+      const brief = input.briefs.find((item) => item.cluster === article.cluster && item.intentGroupId && !article.intentGroupIds.includes(item.intentGroupId) && item.subtopicId && !articleSubtopics.has(item.subtopicId) && item.angle && !input.recentAngles.some((recent) => (recent.briefId && recent.briefId === item.id) || (recent.angleId && recent.angleId === item.angleId)));
       if (!brief) continue;
       out.push(insight({
-        id: `R05:${article.id}:${brief.id}`, ruleId: "R05", maturity: strategicOnly ? "strategic" : "initial", context,
+        id: `R05:${article.id}:${brief.id}`, ruleId: "R05", maturity: strategicOnly ? "strategic" : "initial", context: recommendationContext,
         periods: [gaCurrent, gscCurrent], rowKeys: [metric.rowKey, ...related.map((item) => item.rowKey)],
-        values: { articleViews: metric.views, articleActiveUsers: metric.activeUsers, relatedQueryImpressions: strategicOnly ? null : queryImpressions, briefAngleId: brief.angleId },
+        values: { articleViews: metric.views, articleActiveUsers: metric.activeUsers, relatedQueryImpressions: strategicOnly ? null : queryImpressions, briefAngleId: brief.angleId, briefCluster: brief.cluster, briefIntentGroupId: brief.intentGroupId },
         denominators: {}, sources: strategicOnly ? ["ga4", "studio"] : ["ga4", "gsc", "studio"],
         changed: strategicOnly ? `${article.id} atende à hipótese de aprofundamento editorial` : `${article.id}: ${metric.views} visualizações e ${queryImpressions} impressões relacionadas`,
         interpretation: strategicOnly ? "Hipótese estratégica sustentada pelo catálogo; não há consultas observadas suficientes para alegar demanda." : "Artigo maduro com volume mínimo observado e um subtema distinto disponível no catálogo editorial.",

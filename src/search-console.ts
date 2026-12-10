@@ -378,11 +378,11 @@ function publicPath(value: string) {
   }
   return null;
 }
-const safeText = (value: string) =>
+export const safeSearchQuery = (value: string) =>
   value.length <= 180 &&
   value.length > 0 &&
   !/[@\u0000-\u001f\u007f]|\b\d[\d(). -]{7,}\d\b|https?:\/\//i.test(value);
-const validMetrics = (row: any): row is SearchMetrics =>
+export const validSearchMetrics = (row: any): row is SearchMetrics =>
   Number.isSafeInteger(row?.clicks) &&
   row.clicks >= 0 &&
   Number.isSafeInteger(row?.impressions) &&
@@ -429,7 +429,7 @@ async function report(
   const output: SearchRow[] = [];
   for (const row of result.rows ?? []) {
     const raw = row?.keys?.[0];
-    if (!validMetrics(row)) throw fault("gsc_invalid_response");
+    if (!validSearchMetrics(row)) throw fault("gsc_invalid_response");
     const key = !dimension
       ? "total"
       : typeof raw !== "string"
@@ -442,7 +442,7 @@ async function report(
               raw <= range.end
               ? raw
               : null
-            : safeText(raw)
+            : safeSearchQuery(raw)
               ? raw
               : null;
     if (key)

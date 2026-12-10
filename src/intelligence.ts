@@ -1,17 +1,20 @@
 import { localDay, shiftDay } from "../packages/contracts/jarvis-periods";
-import { intelligenceFiltersSchema, type IntelligenceEnvelope, type IntelligenceFilters, type IntelligenceState } from "../packages/contracts/intelligence";
+import { intelligenceFiltersSchema, type AudienceDimension, type IntelligenceEnvelope, type IntelligenceFilters, type IntelligenceState } from "../packages/contracts/intelligence";
 import type { Env } from "./env";
 import { first, stmt } from "./db";
 import { remote } from "./integration";
 import { sha256 } from "./hash";
 import { cachedEditorialInsights } from "./intelligence-editorial";
+import { materializeEditorialRecommendations } from "./intelligence-recommendations";
 import { blockIntelligenceJob, claimIntelligenceJob, enqueueIntelligenceJob, intelligenceQuotaAvailable, loadIntelligenceSnapshot, publishIntelligenceSnapshot, reserveIntelligenceQuota } from "./intelligence-store";
-import { ga4CompatibilityState, runIntelligenceGa4, runIntelligenceGsc, type DateRange } from "./intelligence-sources";
+import { audienceQueries, ga4CompatibilityState, runIntelligenceGa4, runIntelligenceGsc, type AudienceQuery, type DateRange } from "./intelligence-sources";
+import { canonicalPage } from "./intelligence-normalize";
+import { safeSearchQuery } from "./search-console";
 import { deriveEditorialRuleInsights, deriveIntelligenceInsights, measuresForRuleWindow, rankEditorialRecommendations, type AdvancedRuleInput, type ComparedMeasure, type RuleEvidenceContext, type RulePeriod, type RuleSnapshotEvidence } from "./intelligence-rules";
 
 const HOUR = 3600000;
 type Source = "ga4" | "gsc" | "studio";
-type Query = "ga_overview" | "ga_pages" | "ga_article_daily" | "ga_events" | "ga_event_daily" | "gsc_total" | "gsc_pages" | "gsc_queries" | "gsc_query_page" | "gsc_query_daily" | "gsc_query_page_stratified" | "studio_context";
+type Query = "ga_overview" | "ga_pages" | "ga_article_daily" | "ga_events" | "ga_event_daily" | "gsc_total" | "gsc_pages" | "gsc_queries" | "gsc_query_page" | "gsc_query_daily" | "gsc_query_page_stratified" | "studio_context" | AudienceQuery;
 const sourceZones: Record<Source, string> = { ga4: "America/Rio_Branco", gsc: "America/Los_Angeles", studio: "America/Fortaleza" };
 function periodRange(filters: IntelligenceFilters, source: Source, now = Date.now()): DateRange {
   if (filters.start && filters.end) return { start: filters.start, end: filters.end };
@@ -51,6 +54,50 @@ async function sourceEnvelope(env: Env, source: Source, query: Query, filters: I
 }
 export async function readIntelligenceSource(env: Env, source: Source, query: Query, raw: unknown = {}, now = Date.now()) {
   return sourceEnvelope(env, source, query, intelligenceFiltersSchema.parse(raw), now);
+}
+
+const audienceLabels: Record<AudienceDimension, string[]> = {
+  acquisition: ["sessionSourceMedium", "sessionDefaultChannelGroup"],
+  country: ["country", "countryId"], city: ["city", "countryId"],
+  device: ["deviceCategory"], landing: ["landingPage"], language: ["languageCode"], returning: [],
+};
+
+export async function intelligenceAudience(env: Env, dimension: AudienceDimension, filters: IntelligenceFilters, now = Date.now()) {
+  const snapshot = await sourceEnvelope(env, "ga4", audienceQueries[dimension], filters, now);
+  const data = snapshot.data as { dimensionHeaders?: Array<{name: string}>; metricHeaders?: Array<{name: string}>;
+    rows?: Array<{dimensionValues: Array<{value: string}>; metricValues: Array<{value: string}>}> } | null;
+  const names = audienceLabels[dimension];
+  const labels = names.map((name) => data?.dimensionHeaders?.findIndex((header) => header.name === name) ?? -1);
+  const metrics = data?.metricHeaders?.map(({ name }) => name) ?? [];
+  const sourceRows = snapshot.state === "available" || snapshot.state === "insufficient" ? data?.rows ?? [] : [];
+  const items = sourceRows.flatMap((row) => {
+    const metric = (name: string) => {
+      const value = row.metricValues[metrics.indexOf(name)]?.value;
+      return value && Number.isFinite(Number(value)) ? Number(value) : null;
+    };
+    const activeUsers = metric("activeUsers");
+    if (dimension === "city" && (activeUsers === null || activeUsers < 5)) return [];
+    const parts = labels.map((index) => row.dimensionValues?.[index]?.value ?? "");
+    if (dimension === "landing") {
+      const path = parts[0];
+      if (!path?.startsWith("/") || path.includes("?") || path.includes("#")) return [];
+      const page = canonicalPage(path);
+      if (page.path !== path || page.state !== "included") return [];
+    } else if (parts.some((value) => !safeSearchQuery(value) || /[?=#]/.test(value))) return [];
+    return [{
+      label: dimension === "returning" ? "Usuários recorrentes" : parts.join(" · "), activeUsers,
+      sessions: metric("sessions"), engagementRate: metric("engagementRate"), totalUsers: metric("totalUsers"),
+    }];
+  });
+  items.sort((a, b) => (b.sessions ?? b.activeUsers ?? b.totalUsers ?? 0) - (a.sessions ?? a.activeUsers ?? a.totalUsers ?? 0) ||
+    a.label.localeCompare(b.label));
+  const omitted = sourceRows.length - items.length;
+  return {
+    dimension, version: snapshot.version, items: items.slice(0, 20), effective: snapshot.effective ?? (items.length ? snapshot.requested : null),
+    state: omitted && !items.length ? (dimension === "city" ? "privacy" : "insufficient") : snapshot.state,
+    stale: snapshot.stale,
+    coverage: { complete: snapshot.coverage.complete && !omitted && items.length <= 20, omitted },
+  };
 }
 
 function gscRows(env: IntelligenceEnvelope) { return Array.isArray((env.data as any)?.rows) ? (env.data as any).rows : []; }
@@ -184,7 +231,7 @@ export async function intelligenceOverview(env: Env, raw: unknown = {}, now = Da
     ga4: { current: { start: ga4.requested.start, end: ga4.requested.end }, previous: gaPreviousRange },
     gsc: { current: { start: gsc.requested.start, end: gsc.requested.end }, previous: gscPreviousRange },
   };
-  const advanced = await cachedEditorialInsights(env, filters, ga4, gsc, now);
+  const advanced = await cachedEditorialInsights(env, filters, ga4.requested, gsc.requested, now);
   const overviewSnapshots = [ga4, gsc, gaEvents, gaEventDaily, gaPrevious?.body, gscPrevious?.body, gaOlder?.body, gaOldest?.body, gscOlder?.body, gscOldest?.body]
     .filter((item: any): item is IntelligenceEnvelope => !!item?.snapshotId).map((item) => ({ id: item.snapshotId!, source: item.source, state: item.state,
       complete: item.coverage.complete, truncated: item.coverage.truncated, privacy: item.coverage.privacy, sampled: item.coverage.sampled,
@@ -203,7 +250,7 @@ export async function intelligenceOverview(env: Env, raw: unknown = {}, now = Da
     comparison("ga4", "sessions", field(ga4, "sessions"), gaPrevious && (gaPrevious.body.state === "available" || gaPrevious.body.state === "confirmed_zero") ? field(gaPrevious.body, "sessions") : null, ga4.requested, sourcePeriods.ga4.previous),
     comparison("gsc", "impressions", gscMetric(gsc, "impressions"), gscPrevious && (gscPrevious.body.state === "available" || gscPrevious.body.state === "confirmed_zero") ? gscMetric(gscPrevious.body, "impressions") : null, gsc.requested, sourcePeriods.gsc.previous),
   ];
-  return { version: "intelligence-1.0", filters, generatedAt: new Date(now).toISOString(), sources: { ga4, gsc, studio }, metrics, comparisons, insights: eligibleInsights, jobs: { pending: jobs?.count ?? 0 }, realtime: { state: "conditioned", reason: "stream_not_verified" } };
+  return { version: "intelligence-1.0", filters, generatedAt: new Date(now).toISOString(), sources: { ga4, gsc, studio }, metrics, newUsers: field(ga4, "newUsers"), comparisons, insights: eligibleInsights, jobs: { pending: jobs?.count ?? 0 }, realtime: { state: "conditioned", reason: "stream_not_verified" } };
 }
 function field(env: IntelligenceEnvelope, name: string): number | null {
   if (env.state === "confirmed_zero") return 0;
@@ -219,7 +266,7 @@ function gscMetric(env: IntelligenceEnvelope, name: string) {
   const value = Number(row?.[name]); return Number.isFinite(value) ? value : null;
 }
 
-export async function refreshIntelligence(env: Env, raw: unknown, section: "overview" | "content" | "search" | "conversions" | "article" = "overview", now = Date.now()) {
+export async function refreshIntelligence(env: Env, raw: unknown, section: "overview" | "content" | "search" | "conversions" | "article" | "audience" = "overview", now = Date.now(), audience?: AudienceDimension) {
   const filters = intelligenceFiltersSchema.parse(raw);
   if (filters.scope !== "all") return { state: "conditioned", reason: "scope_catalogue_required", jobs: [] };
   const selected: Array<readonly [Source, Query]> = section === "overview"
@@ -230,7 +277,7 @@ export async function refreshIntelligence(env: Env, raw: unknown, section: "over
         ? [["gsc", "gsc_pages"], ["gsc", "gsc_queries"], ["gsc", "gsc_query_page"], ...(filters.days === 28 && !filters.start ? [["gsc", "gsc_query_daily"] as const, ["gsc", "gsc_query_page_stratified"] as const] : [])]
         : section === "conversions"
           ? [["ga4", "ga_events"], ["ga4", "ga_event_daily"]]
-          : [];
+          : section === "audience" && audience ? [["ga4", audienceQueries[audience]]] : [];
   if (section === "article") return { state: "conditioned", reason: "article_id_required", jobs: [] };
   const plan: Array<{ source: Source; query: Query; range: DateRange }> = [];
   for (const [source, query] of selected) {
@@ -298,7 +345,18 @@ export async function refreshIntelligence(env: Env, raw: unknown, section: "over
 /** Runs at most one bounded queued report, only after a D1 quota attestation exists. */
 export async function scheduleIntelligence(env: Env, now = Date.now()) {
   const lease = await claimIntelligenceJob(env, now);
-  if (!lease) return { processed: false };
+  if (!lease) {
+    const slot = new Date(now);
+    // 07:43 Fortaleza, in the existing shared slot after Search Console.
+    if (slot.getUTCHours() !== 10 || slot.getUTCMinutes() !== 43 ||
+      slot.getUTCDay() === 0 || slot.getUTCDay() === 6) return { processed: false };
+    const filters = { days: 28, scope: "all" } as const;
+    const at = Math.max(Date.now(), now);
+    const state = await materializeEditorialRecommendations(
+      env, periodRange(filters, "ga4", at), periodRange(filters, "gsc", at), at,
+    );
+    return { processed: state !== "quota_blocked", state };
+  }
   let payload: { filters: IntelligenceFilters; range: DateRange; query: Query };
   try { payload = JSON.parse(lease.payload_json); } catch { await blockIntelligenceJob(env, lease, "invalid_payload", now); return { processed: true, state: "blocked" }; }
   const source = lease.source as Source;
@@ -333,26 +391,4 @@ export async function scheduleIntelligence(env: Env, now = Date.now()) {
   return { processed: true, state: result.state, published };
 }
 
-export async function cachedEditorialSignal(
-  env: Env,
-  context: { knowledgeVersion: string; briefs: Array<{ id: string }> },
-  at = Date.now(),
-): Promise<string | undefined> {
-  const row = await first<{ body_json: string; fetched_at: number }>(
-    env.DB,
-    "SELECT body_json,fetched_at FROM analytics_cache WHERE id LIKE 'intel:v1:derived:recommendations:%' AND error IS NULL ORDER BY fetched_at DESC LIMIT 1",
-  );
-  if (!row || at - row.fetched_at > 48 * HOUR || row.fetched_at > at) return undefined;
-  try {
-    const parsed = JSON.parse(row.body_json);
-    const data = parsed?.data;
-    if (parsed?.version !== "intelligence-1.0" || !data || data.knowledgeVersion !== context.knowledgeVersion || !Array.isArray(data.recommendations)) return undefined;
-    const eligible = data.recommendations.slice(0, 3).filter((item: any) =>
-      item && item.maturity !== "strategic" && item.maturity !== "insufficient" &&
-      item.state === "available" && item.expiresAt && Date.parse(item.expiresAt) > at &&
-      Array.isArray(item.evidenceIds) && item.evidenceIds.length > 0 &&
-      context.briefs.some((brief) => brief.id === item.briefId),
-    );
-    return eligible[0]?.briefId;
-  } catch { return undefined; }
-}
+export { cachedEditorialSignal } from "./intelligence-recommendations";
