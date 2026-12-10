@@ -21,7 +21,7 @@ A verificação GA4 cobre as dimensões e métricas realmente usadas nos templat
 
 ## Search Console
 
-Propriedade configurada: sc-domain:marioserafim.com.br. O filtro usa regex ancorada a https://marioserafim.com.br/. Fuso identificado: America/Los_Angeles. A janela encerra em D-3. Todas as consultas incluem aggregationType byPage e limite de 250 linhas.
+Propriedade configurada em `sc-domain:marioserafim.com.br`. O filtro é ancorado ao domínio público e usa o fuso `America/Los_Angeles`. A janela encerra em D-3. A requisição usa `aggregationType: auto` com filtro de página e o adaptador aceita apenas a resposta confirmada como `byPage`. O relatório total é limitado a uma linha. Os demais usam até 250 linhas.
 
 | Métrica | Campo | Unidade e cálculo | Limite |
 |---|---|---|---|
@@ -31,6 +31,20 @@ Propriedade configurada: sc-domain:marioserafim.com.br. O filtro usa regex ancor
 | Posição média | position | Média reportada na linha. | Não representa distribuição de resultados. Reagrupamento só usa média ponderada por impressões. |
 
 Os templates usados são gsc_pages, gsc_queries, gsc_query_page, gsc_query_daily e gsc_query_page_stratified. Cobertura query permanece explicitamente parcial mesmo abaixo do limite de linhas. Uma resposta que chega a 250 linhas é truncada e fica insuficiente. A API também não garante que todas as linhas disponíveis sejam retornadas, conforme a documentação de [Search Analytics](https://developers.google.com/webmaster-tools/v1/searchanalytics/query).
+
+## Recortes de audiência
+
+| Recorte | Consulta | Interpretação |
+|---|---|---|
+| Usuários novos | `ga_overview.newUsers` | Total direto da janela. |
+| Usuários recorrentes | `ga_returning.totalUsers` com `newVsReturning=returning` | Um usuário pode estar nos dois grupos durante o mesmo período. |
+| Origem e canal | `ga_acquisition` | Dimensões de sessão para origem/mídia e canal padrão. |
+| Países e cidades | `ga_country`, `ga_city` | Dimensões agregadas. Cidades com menos de cinco usuários ativos ficam fora da interface. |
+| Dispositivos | `ga_device` | Categorias agregadas de dispositivo. |
+| Páginas de entrada | `ga_landing` | Primeira página visualizada na sessão. Exibição limitada a URLs públicas reconhecidas. |
+| Idioma do navegador | `ga_browser_language` | Idioma configurado no navegador. |
+
+Cada recorte exibe até 20 grupos e informa cobertura parcial. Usuários ativos por grupo são métricas diretas do GA4. Consultar um recorte lê seu snapshot e solicitar atualização enfileira uma única consulta sob o controle de cota existente.
 
 ## Eventos comerciais
 

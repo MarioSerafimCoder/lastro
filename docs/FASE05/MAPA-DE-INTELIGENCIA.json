@@ -2,6 +2,8 @@
   "version": "intelligence-map-1.0",
   "status": "partial_external_evidence_blocked",
   "generatedAt": "2026-12-09",
+  "updatedAt": "2026-12-10",
+  "continuationBranch": "codex/phase05-editorial-recovery",
   "branches": {
     "lastro": {
       "name": "codex/phase05-intelligence",
@@ -33,6 +35,8 @@
       "timezone": "America/Los_Angeles",
       "delayDays": 3,
       "aggregation": "byPage",
+      "requestAggregation": "auto",
+      "responseEnvelope": "rows plus responseAggregationType",
       "maxRows": 250,
       "queryCoverage": "partial, even below row cap",
       "liveQuotaVerified": false
@@ -96,7 +100,7 @@
     }
   },
   "storage": {
-    "lastroMigrations": ["migrations/0024_intelligence.sql", "migrations/0025_intelligence_ga4_compatibility.sql"],
+    "lastroMigrations": ["migrations/0024_intelligence.sql", "migrations/0025_intelligence_ga4_compatibility.sql", "migrations/0027_intelligence_editorial_cache.sql"],
     "studioMigration": "migrations/0007_intelligence_context.sql",
     "newTable": "intelligence_ga4_compatibility",
     "snapshotVersion": "intelligence-1.0",
@@ -105,6 +109,7 @@
   },
   "endpoints": [
     "GET /api/intelligence/overview",
+    "GET /api/intelligence/audience",
     "GET /api/intelligence/insights",
     "GET /api/intelligence/content",
     "GET /api/intelligence/search",
@@ -115,6 +120,25 @@
     "POST /api/intelligence/refresh",
     "POST /api/intelligence/realtime"
   ],
+  "audience": {
+    "explicitRefreshPerDimension": true,
+    "newUsersSource": "ga_overview.newUsers",
+    "queries": ["ga_returning", "ga_acquisition", "ga_country", "ga_city", "ga_device", "ga_landing", "ga_browser_language"],
+    "minCityActiveUsers": 5,
+    "maxVisibleGroups": 20
+  },
+  "editorialSignals": {
+    "snapshotKey": "intel:v1:derived:recommendations:editorial",
+    "slot": "07:43 America/Fortaleza on weekdays, when no source job runs",
+    "budgetResource": "d1_editorial_signal",
+    "maxRunsPerUtcDay": 1,
+    "maxSignals": 3,
+    "maxLifetimeHours": 48,
+    "deliveredBriefCooldownDays": 14,
+    "observedRules": ["R05"],
+    "requiresMatchingStrategyVersionAndOfferedBrief": true,
+    "livePrerequisitesVerified": false
+  },
   "rules": [
     {
       "id": "R01",
