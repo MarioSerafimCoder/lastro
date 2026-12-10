@@ -39,6 +39,10 @@ test("Google Trends contributes recent editorial signals without accepting unrel
     () => parseGoogleTrends("<!DOCTYPE rss><rss/>", at),
     /invalid_trends_feed/,
   );
+  assert.equal(
+    parseGoogleTrends(feed.replace("design brasileiro", "Spotify rebrand"), at)[0]?.title,
+    "Spotify rebrand",
+  );
 });
 
 test("Trends keeps one region during a partial outage and yields no evidence on total outage", async () => {

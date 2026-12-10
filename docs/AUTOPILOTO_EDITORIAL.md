@@ -23,6 +23,8 @@ Falta de fontes ou esgotamento de combinações agenda uma nova seleção sem co
 
 Quando a coleta tem fila, dois de cada três ciclos priorizam a classificação dos itens já descobertos. O terceiro favorece a busca de outras fontes. Cada ciclo continua atendendo uma fonte no gatilho existente. O Studio oferece cinco pautas atemporais com tema, ângulo e argumento. Quando faltam referências recentes para uma pauta, o Lastro prioriza essas opções e o Studio exclui as pautas da reserva usadas nas sete edições mais recentes. O fluxo mantém o teto atual de IA.
 
+A seleção prioriza notícias dos últimos sete dias sobre identidade visual, branding, direção de arte e outras práticas de design, com preferência por rebrands e assuntos com sinal relacionado no Trends. O sinal precisa compartilhar um termo que identifique o assunto. Termos amplos como design e marca ficam fora dessa comparação. Uma notícia prioritária com evidência entra primeiro na redação. O Autopiloto ainda pode buscar outra pauta quando ela falha na validação.
+
 Com `EDITORIAL_RESERVE_DELIVERY_ENABLED` ativo, a edição automática sem artigo aproveitável pode entregar uma pauta privada a partir das 08h. Ela inclui ângulo, tese e roteiro para redação. O Studio seleciona somente pautas da reserva sem recibo anterior de uso. Essa contingência usa a integração privada e os bancos existentes, sem chamada à IA nem gatilho novo. O Lastro registra a entrega por data e tenta novamente quando o Studio fica indisponível. O estoque de pautas inéditas precisa ser recomposto após o uso.
 
 ## Fontes, memória e custo

@@ -23,6 +23,7 @@ import {
 import {
   EDITORIAL_RESERVATION,
   type EditorialContext,
+  type EditorialBrief,
   generateEditorialArticle,
   editorialPayload,
   reserveEditorialBudget,
@@ -32,6 +33,7 @@ import {
 import {
   editorialCandidates,
   editorialCombination,
+  matchesEditorialTrend,
   repeatsArticle,
   selectEditorialSources,
   sourceFingerprint,
@@ -283,6 +285,54 @@ test("source ranking chooses a recent, diverse and connected trio, rejects syndi
     )?.sources.length,
     3,
   );
+});
+
+test("prefers a current rebrand under independent coverage and matches its subject in trends", () => {
+  const at = Date.now();
+  const [base] = editorialFixtures(at);
+  const make = (number: number, title: string, text: string, age: number) => ({
+    ...base, topics: [], text, materialKey: String(number),
+    reference: { ...base.reference, title, contentId: String(number), sourceId: String(number),
+      url: `https://fonte${number}.example/noticia`, publication: `Redação ${number}`, publishedAt: new Date(at - age * 86400000).toISOString() },
+  });
+  const currentDesign = [
+    make(1, "Spotify apresenta rebrand da identidade visual", "Spotify revisou as cores e o logotipo usado nas capas. O sistema visual também inclui contraste e tipografia para títulos.", 2),
+    make(2, "Identidade visual do Spotify muda nos aplicativos", "Spotify inclui contraste nas capas e atualiza o logotipo. A plataforma testou as cores em telas pequenas e criou alternativas para os títulos.", 1),
+  ];
+  const adjacent = [
+    make(3, "Ferramenta de inteligência artificial chega à Astera", "Astera apresentou um modelo de inteligência artificial para criação de cenas. A ferramenta usa um catálogo e oferece teste público em vídeo.", 0),
+    make(4, "Astera anuncia recurso de inteligência artificial", "O teste público da Astera inclui criação de cenas e catálogo. A inteligência artificial aparece em uma nova ferramenta apresentada em vídeo.", 0),
+  ];
+  assert.equal(matchesEditorialTrend("Spotify apresenta novo logotipo", ["Spotify rebrand"]), true);
+  assert.equal(matchesEditorialTrend("Spotify apresenta novo logotipo", ["Outra marca mostra novo logotipo"]), false);
+  const group = selectEditorialSources([...adjacent, ...currentDesign], [], [], at, ["Astera inteligência artificial"]);
+  assert.equal(group?.category, "identidade-visual");
+  assert.equal(group?.priorityDesignNews, true);
+  assert.deepEqual(new Set(group?.sources.map(({ reference }) => reference.sourceId)), new Set(["1", "2"]));
+});
+
+test("a current design topic goes to generation before the atemporal briefs", async () => {
+  await seedEditorial(db, sources);
+  const studio = env.STUDIO!;
+  env.STUDIO = {
+    fetch: async (request: Request) =>
+      new URL(request.url).pathname === EDITORIAL_MEMORY
+        ? Response.json({ version: EDITORIAL_VERSION, items: [], context: {
+            knowledgeVersion: "test", position: "Design editorial", scope: "Design",
+            voice: "Autoral", preferred: "autoral", recentAngles: [],
+            briefs: [{ id: "RA01", mode: "autoral", cluster: "C1", category: "identidade-visual",
+              theme: "Pauta atemporal de reserva", angle: "Uma cena de estúdio", links: [] }],
+          } })
+        : studio.fetch(request),
+  } as Fetcher;
+  let briefIds: string[] = [];
+  env.AI!.run = async (_model, input) => {
+    briefIds = JSON.parse(input.messages[1].content).briefs.map(({ id }: EditorialBrief) => id);
+    return { response: {}, usage: fakeUsage };
+  };
+  const run = await queueEditorialRun(env);
+  await runEditorialQueue(env, Date.now(), run.id);
+  assert.deepEqual(briefIds, ["RADAR"]);
 });
 
 test("connects a recent redesign to older research and an independent analysis", () => {

@@ -40,9 +40,9 @@ import {
   inspectEditorialCandidates,
   repeatsArticle,
   selectEditorialSources,
+  matchesEditorialTrend,
   sourceFingerprint,
   type SelectedSource,
-  terms,
 } from "./editorial-sources";
 import {
   editorialPayload,
@@ -1167,11 +1167,16 @@ export async function runEditorialQueue(
           !contemporary.length
         )
           return await finish("failed", "alternatives");
+        const designNewsFirst = !!group?.priorityDesignNews && contemporary.length > 0;
         const generationContext = context && {
           ...context,
-          briefs: [...context.briefs, ...contemporary],
+          briefs: designNewsFirst
+            ? contemporary
+            : [...context.briefs, ...contemporary],
           freshSources,
-          corroboratedBrief: await editorialSignal(env, context, at),
+          corroboratedBrief: designNewsFirst
+            ? undefined
+            : await editorialSignal(env, context, at),
         };
         selected = await Promise.all(
           evidence.map(async (s) => ({
@@ -1565,11 +1570,11 @@ function topicRelevance(
   trends: string[],
   at: number,
 ): NonNullable<EditorialRun["relevance"]> {
-  const recent = sources.filter(
-    (s) => at - Date.parse(s.publishedAt) <= 7 * 86400000,
-  );
-  const words = terms(recent.map((s) => s.title).join(" "));
-  if (trends.some((title) => [...terms(title)].some((word) => words.has(word))))
+  const recent = sources.filter((source) => {
+    const age = at - Date.parse(source.publishedAt);
+    return age >= 0 && age <= 7 * 86400000;
+  });
+  if (recent.some(({ title }) => matchesEditorialTrend(title, trends)))
     return "Em alta";
   return recent.length ? "Reflexão" : "Retroativo";
 }

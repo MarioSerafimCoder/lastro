@@ -128,6 +128,7 @@ type TopicSelection = {
   category: EditorialArticle["category"];
   sources: SourceEvidence[];
   score: number;
+  priorityDesignNews: boolean;
 };
 type CandidateRow = SourceRow & {
   content_id: string;
@@ -301,6 +302,18 @@ export function terms(value: string) {
     (folded(value).match(/[a-z]{4,}/g) ?? []).filter((w) => !stopWords.has(w)),
   );
 }
+const genericTrendTerms = new Set(
+  ("arte art branding brand marca marcas design redesign rebrand rebranding logo logotipo identidade identity visual " +
+    "creative creativity criatividade tecnologia technology cultura culture direcao direction tipografia typography " +
+    "ilustracao illustration fotografia photography novo nova news novos novas launch lancamento estudio studio " +
+    "inteligencia intelligence artificial generative generativa digital digitais interface interfaces editorial").split(" "),
+);
+const trendSubject = (value: string) =>
+  [...terms(value)].filter((word) => !genericTrendTerms.has(word));
+export function matchesEditorialTrend(headline: string, trends: string[]) {
+  const trendWords = new Set(trends.flatMap(trendSubject));
+  return trendSubject(headline).some((word) => trendWords.has(word));
+}
 function similarity(a: Set<string>, b: Set<string>) {
   if (a.size > b.size) [a, b] = [b, a];
   let shared = 0;
@@ -346,7 +359,7 @@ export function selectEditorialSources(
   const pastTerms = history.map((item) =>
     terms(item.title + " " + item.summary + " " + item.argument),
   );
-  const trending = trendTitles.map(terms);
+  const trendWords = new Set(trendTitles.flatMap(trendSubject));
   const pool = candidates
     .flatMap((candidate) => {
       const { reference, text, topics, quality, authority, originality } =
@@ -359,6 +372,7 @@ export function selectEditorialSources(
       )
         return [];
       const headline = terms(reference.title);
+      const trending = trendSubject(reference.title).some((word) => trendWords.has(word));
       const body = terms(text);
       const subject = terms([reference.title, ...topics].join(" "));
       const novelty = Math.max(
@@ -367,6 +381,9 @@ export function selectEditorialSources(
       );
       const angle = folded([reference.title, ...topics].join(" "));
       const background = folded(text);
+      const rebrand = /\brebrand\w*|\bbrand redesign|\bredesign\w* (?:de marca|do logotipo)/.test(
+        folded(reference.title),
+      );
       const score =
         quality * 0.25 +
         authority * 0.15 +
@@ -375,8 +392,7 @@ export function selectEditorialSources(
           ? 20 * Math.exp(-age / 5) + (age <= 7 ? 10 : 0)
           : 0) +
         Math.min(10, body.size / 6) +
-        15 *
-          Math.max(0, ...trending.map((trend) => similarity(subject, trend))) -
+        (trending ? 15 : 0) -
         45 * novelty -
         4 * (frequency.get(reference.sourceId) ?? 0);
       return [
@@ -387,6 +403,9 @@ export function selectEditorialSources(
           angle,
           background,
           score,
+          trending,
+          rebrand,
+          fresh: age <= 7,
           recent: age <= recentDays,
           host: new URL(reference.url).hostname.replace(/^www\./, ""),
         },
@@ -426,6 +445,13 @@ export function selectEditorialSources(
   };
   let best: TopicSelection | null = null;
   for (const [category, theme, pattern, related] of themes) {
+    const designTheme =
+      category === "identidade-visual" ||
+      category === "branding" ||
+      category === "direcao-de-arte" ||
+      theme === "Experiência e interfaces digitais" ||
+      theme === "Acessibilidade e design" ||
+      theme === "Dados e design";
     const perPublication = new Map<string, number>();
     const ranked = pool
       .flatMap((item) => {
@@ -464,16 +490,12 @@ export function selectEditorialSources(
         )
       )
         return;
-      const current = direct.filter(
-        (s) => at - Date.parse(s.candidate.reference.publishedAt) <= 7 * day,
-      );
+      const current = direct.filter((s) => s.fresh);
+      const priorityDesignNews = designTheme && current.some((s) => s.focus);
+      const rebrand = category === "identidade-visual" && current.some((s) => s.rebrand);
       const tier = current.length
-        ? 30000 +
-          (current.some((s) =>
-            trending.some((t) => similarity(s.headline, t) > 0),
-          )
-            ? 10000
-            : 0)
+        ? 30000 + (priorityDesignNews ? 10000 : 0) +
+          (current.some((s) => s.trending) ? 5000 : 0) + (rebrand ? 2500 : 0)
         : direct.some((s) => s.recent)
           ? 20000
           : 10000;
@@ -497,6 +519,7 @@ export function selectEditorialSources(
           theme,
           category,
           score,
+          priorityDesignNews,
           sources: group.map((s) => s.candidate),
         };
     };

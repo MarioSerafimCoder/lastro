@@ -13,7 +13,7 @@ export type TrendSignal = {
 const feedUrl = (region: Region) =>
   `https://trends.google.com/trending/rss?geo=${region}`;
 const RELEVANT =
-  /\b(design|marca|branding|arte|artista|cultura|criativ\w*|inteligencia artificial|ia|tecnologia|tipografia|fotografia|ilustracao|arquitetura|cinema|publicidade|moda|inovacao|pesquisa|estudo|art|artist|culture|creativ\w*|artificial intelligence|generative ai|ai|copyright|technology|typography|photography|illustration|architecture|innovation|creative economy|economia criativa)\b/u;
+  /\b(design|marca|branding|rebrand\w*|identidade visual|visual identity|art direction|direcao de arte|arte|artista|cultura|criativ\w*|inteligencia artificial|ia|tecnologia|tipografia|fotografia|ilustracao|arquitetura|cinema|publicidade|moda|inovacao|pesquisa|estudo|art|artist|culture|artificial intelligence|generative ai|ai|copyright|technology|typography|photography|illustration|architecture|innovation|creative economy|economia criativa)\b/u;
 
 export function parseGoogleTrends(
   xml: string,
