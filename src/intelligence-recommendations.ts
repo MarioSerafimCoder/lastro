@@ -39,6 +39,11 @@ const recommendationCache = z.strictObject({
           maturity: z.enum(["initial", "repeated"]),
           periods: z.array(periodSchema).min(1).max(2),
           evidenceIds: z.array(z.string().min(1).max(240)).min(1).max(50),
+          publication: z.strictObject({
+            slug: z.string().regex(/^[a-z0-9-]+$/).max(180),
+            sha: z.string().regex(/^[a-f0-9]{40}$/),
+            url: z.url().max(240),
+          }).optional(),
           expiresAt: z.number().int().positive(),
         }),
       )
@@ -55,6 +60,14 @@ const referencedSnapshotsChanged = (
     OR source.fetched_at<>json_extract(ref.value, '$.fetchedAt')
     OR source.next_at<>json_extract(ref.value, '$.expiresAt')
     OR source.next_at<=?`;
+
+const referencedPublicationChanged = (json: string) =>
+  `SELECT 1 FROM json_each(${json}, '$.data.recommendations') item
+   LEFT JOIN integration_articles article ON article.slug=json_extract(item.value,'$.publication.slug')
+     AND article.sha=json_extract(item.value,'$.publication.sha')
+     AND article.canonical_url=json_extract(item.value,'$.publication.url')
+     AND article.state='available'
+   WHERE json_type(item.value,'$.publication')='object' AND article.slug IS NULL`;
 
 function prioritizedSignals(
   insights: IntelligenceInsight[],
@@ -110,7 +123,7 @@ export async function materializeEditorialRecommendations(
     at,
   );
   if (!reserved) return "quota_blocked";
-  const { insights, evidenceContext, snapshotRefs } =
+  const { insights, evidenceContext, snapshotRefs, publications } =
     await cachedEditorialInsights(
       env,
       { days: 28, scope: "all" },
@@ -157,6 +170,7 @@ export async function materializeEditorialRecommendations(
         maturity: item.maturity,
         periods: item.periods,
         evidenceIds: item.evidenceIds,
+        publication: publications.get(item.articleIds[0]),
         expiresAt,
       })),
     },
@@ -193,6 +207,8 @@ export async function cachedEditorialSignal(
            AND blocked=0 AND verified_until>=? AND reserved=1 AND ceiling>=1
        ) AND NOT EXISTS (${referencedSnapshotsChanged(
          "json_extract(CASE WHEN json_valid(cached.body_json) THEN cached.body_json ELSE '{}' END, '$.data.snapshotRefs')",
+       )}) AND NOT EXISTS (${referencedPublicationChanged(
+         "CASE WHEN json_valid(cached.body_json) THEN cached.body_json ELSE '{}' END",
        )})`,
       key,
       at - lifetimeMs,

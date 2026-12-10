@@ -185,7 +185,7 @@ const payloadDigest = async (payload: string) =>
   )
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
-const editorialStart = (date: string) => Date.parse(date + "T08:00:00-03:00");
+const editorialStart = (date: string) => Date.parse(date + "T10:00:00-03:00");
 const editorialWeekday = (date: string) => {
   const weekday = new Date(date + "T12:00:00Z").getUTCDay();
   return weekday >= 1 && weekday <= 5;

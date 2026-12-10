@@ -101,7 +101,7 @@ test("autopiloto editorial exibe controles funcionais, referências e rascunho n
     if (path.endsWith("/settings")) {
       expect(route.request().method()).toBe("PUT");
       view.enabled = route.request().postDataJSON().enabled;
-      view.nextExecution = view.enabled ? "2026-11-13T11:00:00Z" : null;
+      view.nextExecution = view.enabled ? "2026-11-13T13:00:00Z" : null;
       return route.fulfill({ json: { enabled: view.enabled } });
     }
     expect(route.request().method()).toBe("POST");
@@ -158,7 +158,7 @@ test("autopiloto editorial exibe controles funcionais, referências e rascunho n
     eligibility.getByText("Restrição de direitos · 3"),
   ).toBeVisible();
   await page.getByRole("button", { name: "Ativar automação" }).click();
-  await expect(page.getByText("13/11/2026, 08:00")).toBeVisible();
+  await expect(page.getByText("13/11/2026, 10:00")).toBeVisible();
   await page.getByRole("button", { name: "Executar agora" }).click();
   const history = page.getByRole("region", { name: "Histórico editorial" });
   await expect(
@@ -180,7 +180,7 @@ test("autopiloto editorial exibe controles funcionais, referências e rascunho n
   ).toBeVisible();
   await page.getByRole("button", { name: "Homologar agora" }).click();
   await expect(history.getByText(/· Homologação/)).toBeVisible();
-  await expect(page.getByText("13/11/2026, 08:00")).toBeVisible();
+  await expect(page.getByText("13/11/2026, 10:00")).toBeVisible();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
@@ -2687,7 +2687,9 @@ test("Fase 05C: Inteligência apresenta evidência sintética, revisão humana e
     } });
     if (path.endsWith("/content")) return route.fulfill({ json: { state: "insufficient", items: [{ id: "blog:fixture", title: "Como uma identidade visual continua útil", category: "identidade-visual", status: "published", canonicalVerified: false, sourceRevision: "synthetic-v1", classification: { revision: 0, cluster: "C1", topicId: null }, metrics: null, metricsState: "conditioned" }], coverage: { complete: false }, metricSource: { state: "conditioned", effective: null, coverage: { sourceTimeZone: "America/Rio_Branco" } } } });
     if (path.endsWith("/search")) return route.fulfill({ json: { state: "pending", aggregation: "byPage", data: null } });
-    if (path.endsWith("/conversions")) return route.fulfill({ json: { state: "conditioned", events: ["service_view","contact_click","whatsapp_click","form_start","generate_lead","blog_to_service"].map((name) => ({ name, value: null, state: "conditioned", reason: "fixture" })) } });
+    if (path.endsWith("/conversions")) return route.fulfill({ json: { state: "conditioned",
+      confirmedContacts: { value: 2, start: "2026-12-03T12:00:00Z", end: "2026-12-09T12:00:00Z" },
+      events: ["service_view","contact_click","whatsapp_click","form_start","generate_lead","blog_to_service"].map((name) => ({ name, value: null, state: "conditioned", reason: "fixture" })) } });
     if (path.endsWith("/insights")) return route.fulfill({ json: { state: "available", items: [syntheticInsight], decisions: {} } });
     return route.fulfill({ status: 404, json: { error: { message: "fixture route missing" } } });
   });
@@ -2733,4 +2735,6 @@ test("Fase 05C: Inteligência apresenta evidência sintética, revisão humana e
   await page.goto("/oportunidades");
   await expect(page).toHaveURL(/\/inteligencia#conversao$/);
   await expect(page.locator("#conversao")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Formulários com recibo assinado" })).toBeVisible();
+  await expect(page.locator("#conversao .intel-value")).toHaveText("2");
 });

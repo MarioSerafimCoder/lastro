@@ -63,13 +63,15 @@ const audienceLabels: Record<AudienceDimension, string[]> = {
 };
 
 export async function intelligenceAudience(env: Env, dimension: AudienceDimension, filters: IntelligenceFilters, now = Date.now()) {
-  const snapshot = await sourceEnvelope(env, "ga4", audienceQueries[dimension], filters, now);
+  const scopedLanding = dimension === "landing" && (filters.scope === "blog" || filters.scope === "portfolio");
+  const snapshot = await sourceEnvelope(env, "ga4", audienceQueries[dimension], scopedLanding ? { ...filters, scope: "all" } : filters, now);
   const data = snapshot.data as { dimensionHeaders?: Array<{name: string}>; metricHeaders?: Array<{name: string}>;
     rows?: Array<{dimensionValues: Array<{value: string}>; metricValues: Array<{value: string}>}> } | null;
   const names = audienceLabels[dimension];
   const labels = names.map((name) => data?.dimensionHeaders?.findIndex((header) => header.name === name) ?? -1);
   const metrics = data?.metricHeaders?.map(({ name }) => name) ?? [];
   const sourceRows = snapshot.state === "available" || snapshot.state === "insufficient" ? data?.rows ?? [] : [];
+  let outsideScope = 0;
   const items = sourceRows.flatMap((row) => {
     const metric = (name: string) => {
       const value = row.metricValues[metrics.indexOf(name)]?.value;
@@ -83,6 +85,10 @@ export async function intelligenceAudience(env: Env, dimension: AudienceDimensio
       if (!path?.startsWith("/") || path.includes("?") || path.includes("#")) return [];
       const page = canonicalPage(path);
       if (page.path !== path || page.state !== "included") return [];
+      if (scopedLanding && page.scope !== filters.scope) {
+        outsideScope++;
+        return [];
+      }
     } else if (parts.some((value) => !safeSearchQuery(value) || /[?=#]/.test(value))) return [];
     return [{
       label: dimension === "returning" ? "Usuários recorrentes" : parts.join(" · "), activeUsers,
@@ -91,10 +97,12 @@ export async function intelligenceAudience(env: Env, dimension: AudienceDimensio
   });
   items.sort((a, b) => (b.sessions ?? b.activeUsers ?? b.totalUsers ?? 0) - (a.sessions ?? a.activeUsers ?? a.totalUsers ?? 0) ||
     a.label.localeCompare(b.label));
-  const omitted = sourceRows.length - items.length;
+  const omitted = sourceRows.length - items.length - outsideScope;
+  const state = omitted && !items.length ? (dimension === "city" ? "privacy" : "insufficient")
+    : scopedLanding && !items.length && snapshot.state === "available" && snapshot.coverage.complete ? "confirmed_zero" : snapshot.state;
   return {
     dimension, version: snapshot.version, items: items.slice(0, 20), effective: snapshot.effective ?? (items.length ? snapshot.requested : null),
-    state: omitted && !items.length ? (dimension === "city" ? "privacy" : "insufficient") : snapshot.state,
+    state,
     stale: snapshot.stale,
     coverage: { complete: snapshot.coverage.complete && !omitted && items.length <= 20, omitted },
   };
@@ -145,8 +153,15 @@ function gaRows(env: IntelligenceEnvelope) {
 }
 export async function intelligenceConversions(env: Env, raw: unknown = {}, now = Date.now()) {
   const filters = intelligenceFiltersSchema.parse(raw);
-  const [totals, daily] = await Promise.all([
+  const receiptEnd = new Date(now).toISOString();
+  const receiptStart = new Date(now - 6 * 86400000).toISOString();
+  const [totals, daily, receipts] = await Promise.all([
     sourceEnvelope(env, "ga4", "ga_events", filters, now), sourceEnvelope(env, "ga4", "ga_event_daily", filters, now),
+    env.DB.prepare(`SELECT COUNT(*) AS count FROM (
+      SELECT o.id FROM opportunities AS o JOIN opportunity_receipts AS r ON r.id=o.id
+      WHERE o.source='portfolio' AND o.received_at BETWEEN ? AND ? AND r.expires_at>?
+      LIMIT 501
+    )`).bind(receiptStart, receiptEnd, receiptEnd).first<number>("count"),
   ]);
   const totalRows = gaRows(totals), dailyRows = gaRows(daily);
   const names = ["service_view", "contact_click", "whatsapp_click", "form_start", "generate_lead", "blog_to_service"];
@@ -160,7 +175,11 @@ export async function intelligenceConversions(env: Env, raw: unknown = {}, now =
     return { name, value: total, observedDays, state, reason: name === "generate_lead" ? total !== null && total > 0 ? "event_observed_in_ga4_receipt_unverified" : "no_event_observed_in_ga4" : mismatch ? "daily_total_mismatch" : observedDays < 2 || (total ?? 0) < 5 ? "minimum_days_and_events_not_met" : "observed_event_not_unique_people" };
   });
   const stable = [totals, daily].every((item) => item.state === "available" || item.state === "confirmed_zero");
-  return { state: stable ? events.some((item) => item.value !== null && item.value > 0) ? "available" : "confirmed_zero" : combinedSourceState([totals.state, daily.state]), events, coverage: { totals: totals.coverage, daily: daily.coverage }, sourceSnapshots: [totals, daily].map((item) => ({ snapshotId: item.snapshotId, state: item.state, effective: item.effective, fetchedAt: item.fetchedAt, coverage: item.coverage })) };
+  const confirmedContacts = {
+    value: receipts !== null && receipts <= 500 ? receipts : null,
+    start: receiptStart, end: receiptEnd,
+  };
+  return { state: stable ? events.some((item) => item.value !== null && item.value > 0) ? "available" : "confirmed_zero" : combinedSourceState([totals.state, daily.state]), events, confirmedContacts, coverage: { totals: totals.coverage, daily: daily.coverage }, sourceSnapshots: [totals, daily].map((item) => ({ snapshotId: item.snapshotId, state: item.state, effective: item.effective, fetchedAt: item.fetchedAt, coverage: item.coverage })) };
 }
 export async function intelligenceOverview(env: Env, raw: unknown = {}, now = Date.now()) {
   const filters = intelligenceFiltersSchema.parse(raw);
@@ -267,7 +286,9 @@ function gscMetric(env: IntelligenceEnvelope, name: string) {
 }
 
 export async function refreshIntelligence(env: Env, raw: unknown, section: "overview" | "content" | "search" | "conversions" | "article" | "audience" = "overview", now = Date.now(), audience?: AudienceDimension) {
-  const filters = intelligenceFiltersSchema.parse(raw);
+  const request = intelligenceFiltersSchema.parse(raw);
+  const scopedLanding = section === "audience" && audience === "landing" && (request.scope === "blog" || request.scope === "portfolio");
+  const filters = scopedLanding ? { ...request, scope: "all" as const } : request;
   if (filters.scope !== "all") return { state: "conditioned", reason: "scope_catalogue_required", jobs: [] };
   const selected: Array<readonly [Source, Query]> = section === "overview"
     ? [["studio", "studio_context"], ["ga4", "ga_overview"], ["gsc", "gsc_total"]]

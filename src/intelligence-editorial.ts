@@ -2,7 +2,7 @@ import type { IntelligenceEnvelope, IntelligenceFilters, IntelligenceState } fro
 import type { Env } from "./env";
 import { shiftDay } from "../packages/contracts/jarvis-periods";
 import { sha256 } from "./hash";
-import { loadIntelligenceCatalogue } from "./intelligence-catalogue";
+import { loadIntelligenceCatalogue, type CataloguePublication } from "./intelligence-catalogue";
 import { loadIntelligenceSnapshot } from "./intelligence-store";
 import { deriveEditorialRuleInsights, type AdvancedRuleInput, type RuleEvidenceContext, type RulePeriod, type RuleSnapshotEvidence } from "./intelligence-rules";
 
@@ -61,7 +61,8 @@ const exact = (value: string) => value.normalize("NFKC").toLocaleLowerCase("pt-B
 
 /** Builds rule inputs only from cached, matching source windows; it performs no network requests. */
 export async function cachedEditorialInsights(env: Env, filters: IntelligenceFilters, gaRange: Range, gscRange: Range, now: number, signalsOnly = false) {
-  const unavailable = { insights: [] as ReturnType<typeof deriveEditorialRuleInsights>, evidenceContext: null, snapshotRefs: [] };
+  const unavailable = { insights: [] as ReturnType<typeof deriveEditorialRuleInsights>, evidenceContext: null, snapshotRefs: [],
+    publications: new Map<string, CataloguePublication>() };
   if (filters.scope !== "all" || filters.start || filters.days !== 28) return unavailable;
   const gaCurrent = { start: gaRange.start, end: gaRange.end };
   const gaPrevious = previous(gaCurrent), gaOlder = previous(gaPrevious), gaOldest = previous(gaOlder);
@@ -200,5 +201,5 @@ export async function cachedEditorialInsights(env: Env, filters: IntelligenceFil
     })),
     ...catalogue.snapshotRefs,
   ] : [];
-  return { insights: deriveEditorialRuleInsights(input), evidenceContext: context, snapshotRefs };
+  return { insights: deriveEditorialRuleInsights(input), evidenceContext: context, snapshotRefs, publications: catalogue.publications };
 }

@@ -503,7 +503,7 @@ test("Expired RSS URLs stay deduplicated after cleanup and a later discovery", a
     const run = await ingestSource(
       env,
       s.id,
-      async () => new Response(body),
+      async () => new Response(body + "\n"),
       clock,
     );
     assert.equal(run.received, 1);
@@ -722,6 +722,23 @@ test("RSS bursts persist the full queue before processing it in later invocation
     assert.equal(next.accepted, 2);
     assert.equal(next.queuedRemaining, 6);
   }));
+test("unchanged RSS without HTTP validators skips reprocessing, and a changed feed still ingests", async () =>
+  isolated(async (env, s) => {
+    const original = xml(at, ["stable"]);
+    const fetchSame = async () => new Response(original);
+    const one = await ingestSource(env, s.id, fetchSame, clock);
+    assert.equal(one.received, 1);
+    const later = clock + 2 * 86400000;
+    const repeat = await ingestSource(env, s.id, fetchSame, later);
+    assert.equal(repeat.status, "not_modified");
+    assert.equal(repeat.received, 0);
+    const changed = await ingestSource(env, s.id, async () => new Response(xml(at, ["new"])), later + 2 * 86400000);
+    assert.equal(changed.received, 1);
+    const unchangedAfterExpiry = await ingestSource(
+      env, s.id, async () => new Response(xml(at, ["new"])), later + 10 * 86400000,
+    );
+    assert.equal(unchangedAfterExpiry.received, 1);
+  }));
 test("Actual scheduled discovery with retention enabled stays inside 50 D1 statements", async () =>
   isolated(async (env, s) => {
     await env.DB.prepare(
@@ -860,7 +877,7 @@ test("Summary generation releases an existing card without renewing dates or los
       url: before.canonical_url,
       description: text,
     };
-    await refreshFeedSummaries(env.DB, s, [item]).run();
+    await refreshFeedSummaries(env.DB, s, [item])!.run();
     const result = await page();
     assert.equal(result.items.length, 1);
     assert.equal(result.items[0].content.description, text);
@@ -877,7 +894,7 @@ test("Summary generation releases an existing card without renewing dates or los
     ])
       assert.equal(after[field], before[field]);
     assert.equal(
-      (await refreshFeedSummaries(env.DB, s, [item]).run()).meta.changes,
+      (await refreshFeedSummaries(env.DB, s, [item])!.run()).meta.changes,
       0,
     );
     await env.DB.prepare(
@@ -890,7 +907,7 @@ test("Summary generation releases an existing card without renewing dates or los
       (
         await refreshFeedSummaries(env.DB, s, [
           { ...item, description: "Blocked changed description" },
-        ]).run()
+        ])!.run()
       ).meta.changes,
       0,
     );

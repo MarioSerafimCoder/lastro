@@ -356,7 +356,7 @@ export default function EditorialAutopilot() {
             if (
               window.confirm(
                 enable
-                  ? "Ativar a execução diária às 08:00 de Fortaleza?"
+                  ? "Ativar a execução diária às 10:00 de Fortaleza?"
                   : "Desativar as próximas execuções diárias?",
               )
             )
@@ -454,7 +454,7 @@ export default function EditorialAutopilot() {
               Atualizar reserva
             </button>
             <p>
-              Reserva reavaliada às 06h. A execução editorial começa às 08h de
+              Reserva reavaliada às 06h. A execução editorial começa às 10h de
               Fortaleza.
             </p>
             {!data.reserve?.length && (

@@ -7,6 +7,7 @@ import {
 import type { Env } from "./env";
 import { inferTitleLanguage, plainText } from "./normalize";
 import { generateFeedSummary } from "./feed-summary";
+import { sha256 } from "./hash";
 import {
   captureEvidence,
   processingAllowed,
@@ -365,12 +366,14 @@ export async function collect(
   fetcher: Fetcher = fetch,
   sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
   forSynopsis = false,
+  rssRevision?: { sourceKey: string; previous: string | null },
 ): Promise<{
   items: Candidate[];
   notModified: boolean;
   etag: string | null;
   lastModified: string | null;
   captures?: EvidenceCapture[];
+  rssFingerprint?: string | null;
 }> {
   const url = validateFetchUrl(s.url, env, s.connector);
   if (s.connector === "openalex") {
@@ -447,6 +450,14 @@ export async function collect(
         throw new Error(`upstream_${response.status}`);
       }
       const text = await readBounded(response);
+      // Evidence refresh has its own expiry. Only metadata feeds can reuse an
+      // identical response without rerunning the evidence pipeline.
+      const rssFingerprint = s.connector === "rss" && !forSynopsis && rssRevision && !processingAllowed(s)
+        ? await sha256(rssRevision.sourceKey + "\n" + text)
+        : null;
+      const etag = response.headers.get("etag"), lastModified = response.headers.get("last-modified");
+      if (rssFingerprint && rssFingerprint === rssRevision?.previous)
+        return { items: [], notModified: true, etag, lastModified, rssFingerprint };
       const captures: EvidenceCapture[] = [];
       return {
         items:
@@ -456,8 +467,9 @@ export async function collect(
               )
             : parseOpenAlex(JSON.parse(text), s),
         notModified: false,
-        etag: response.headers.get("etag"),
-        lastModified: response.headers.get("last-modified"),
+        etag,
+        lastModified,
+        rssFingerprint,
         captures,
       };
     } catch (e) {

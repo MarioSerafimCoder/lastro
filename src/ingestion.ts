@@ -454,12 +454,24 @@ export async function ingestSource(
           run.id,
         ),
       ]);
-      const collected = await collect(source, env, row, fetcher);
+      const [fingerprintedAt, fingerprint] = (row.rss_fingerprint ?? "").split(":");
+      const fingerprintAge = clock - Number(fingerprintedAt);
+      const collected = await collect(source, env, row, fetcher, undefined, false, {
+        sourceKey: JSON.stringify(["rss-v1", row.name, row.url, row.config_json]),
+        previous: fingerprint && fingerprintAge >= 0 && fingerprintAge < 7 * 86400000 ? fingerprint : null,
+      });
+      const storeFingerprint = !collected.notModified && collected.rssFingerprint !== undefined;
       run.received = collected.items.length;
       // Leave a full RSS discovery's queue for subsequent invocations. Parsing
       // and classifying a burst in the same invocation share the CPU budget.
       discoveryOnly = source.connector === "rss" && run.received >= 8;
       const hasItems = collected.items.length > 0;
+      const canonicalUrls = collected.items.map((candidate) => {
+        try { return canonicalUrl(candidate.url); } catch { return null; }
+      });
+      const refresh = source.connector === "rss" && source.summaryAllowed && hasItems
+        ? refreshFeedSummaries(env.DB, source, collected.items, canonicalUrls)
+        : null;
       const discovered = await env.DB.batch([
         ...(collected.captures?.length
           ? [captureStatement(env.DB, source, collected.captures, at)]
@@ -474,17 +486,9 @@ export async function ingestSource(
           OR EXISTS(SELECT 1 FROM contents c WHERE c.source_id=? AND c.canonical_url=json_extract(item.value,'$.canonicalUrl') AND c.editorial_status='pending' AND c.expired_at IS NULL)`,
                 sourceId,
                 at,
-                JSON.stringify(
-                  collected.items.map((candidate) => {
-                    let canonical: string | null = null;
-                    try {
-                      canonical = canonicalUrl(candidate.url);
-                    } catch {
-                      /* Prefilter records invalid URLs. */
-                    }
-                    return { candidate, canonicalUrl: canonical };
-                  }),
-                ),
+                JSON.stringify(collected.items.map((candidate, index) => ({
+                  candidate, canonicalUrl: canonicalUrls[index],
+                }))),
                 source.connector,
                 sourceId,
                 sourceId,
@@ -498,18 +502,18 @@ export async function ingestSource(
           : []),
         stmt(
           env.DB,
-          "UPDATE sources SET etag=?,last_modified=?,last_cycle_key=?,last_success_at=?,next_fetch_at=? WHERE id=? AND lease_token=?",
+          "UPDATE sources SET etag=?,last_modified=?,last_cycle_key=?,last_success_at=?,next_fetch_at=?,rss_fingerprint=CASE WHEN ?=1 THEN rss_fingerprint ELSE ? END WHERE id=? AND lease_token=?",
           collected.etag,
           collected.lastModified,
           cycleKey(source, clock),
           at,
           nextCycle(source, clock),
+          Number(!storeFingerprint),
+          collected.rssFingerprint ? `${clock}:${collected.rssFingerprint}` : null,
           sourceId,
           leaseToken,
         ),
-        ...(source.connector === "rss" && source.summaryAllowed && hasItems
-          ? [refreshFeedSummaries(env.DB, source, collected.items)]
-          : []),
+        ...(refresh ? [refresh] : []),
       ]);
       newReferences = hasItems
         ? (discovered[collected.captures?.length ? 2 : 1].meta.changes ?? 0)

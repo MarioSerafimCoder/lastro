@@ -6,7 +6,8 @@ import { readFile, readdir } from "node:fs/promises";
 import { migrationStatements } from "./migration-statements";
 import { app } from "../src/index";
 import { runIntelligenceGa4, runIntelligenceGsc } from "../src/intelligence-sources";
-import { cachedEditorialSignal, intelligenceOverview, refreshIntelligence, scheduleIntelligence } from "../src/intelligence";
+import { cachedEditorialSignal, intelligenceConversions, intelligenceOverview, refreshIntelligence, scheduleIntelligence } from "../src/intelligence";
+import { loadIntelligenceCatalogue } from "../src/intelligence-catalogue";
 import { sha256 } from "../src/hash";
 import { answerDialogueIntelligence } from "../src/jarvis-intelligence";
 import { newDialogue } from "../packages/contracts/jarvis-machine";
@@ -42,13 +43,14 @@ async function seedSnapshot(source: "ga4" | "gsc", query: string, data: unknown,
   return snapshotId;
 }
 
-for (const scenario of ["eligible", "no quota", "weak evidence", "incomplete catalogue"] as const)
+for (const scenario of ["eligible", "no quota", "weak evidence", "incomplete catalogue", "publication revision changes"] as const)
   test(`daily cron materializes editorial signals only with current evidence and quota: ${scenario}`, async (t) => {
     const now = Date.parse("2026-12-10T10:43:00Z");
     t.mock.method(Date, "now", () => now);
     let externalCalls = 0;
     globalThis.fetch = async () => { externalCalls++; return assert.fail("unexpected external request"); };
     const host = "marioserafim.com.br", path = "/blog/artigo", pageKey = `https://${host}${path}`;
+    const borrowedPublication = scenario === "publication revision changes";
     const knowledgeVersion = "fase-teste";
     const ga = await seedSnapshot("ga4", "ga_pages", {
       dimensionHeaders: [{ name: "hostName" }, { name: "pagePath" }],
@@ -62,8 +64,10 @@ for (const scenario of ["eligible", "no quota", "weak evidence", "incomplete cat
     await env.DB.prepare("UPDATE analytics_cache SET body_json=json_set(body_json,'$.coverage.complete',json('false')) WHERE id=?").bind(gsc).run();
     const studio = {
       version: "studio-intelligence-1.0", contentHash: "a".repeat(64), nextCursor: null,
-      coverage: { complete: true, truncated: false, startOffset: 0, returnedRows: 1, totalKnown: 1, canonicalLinksVerified: scenario !== "incomplete catalogue" },
-      articles: [{ id: "article", pageKey, canonicalUrl: pageKey, canonicalVerified: true, locale: "pt", status: "published", publishedAt: "2026-09-01", cluster: "C1", intentGroupIds: ["editorial"] }],
+      coverage: { complete: true, truncated: false, startOffset: 0, returnedRows: 1, totalKnown: 1, canonicalLinksVerified: !borrowedPublication && scenario !== "incomplete catalogue" },
+      articles: [{ id: "article", slug: "artigo", sourceRevision: "a".repeat(40),
+        pageKey: borrowedPublication ? null : pageKey, canonicalUrl: borrowedPublication ? null : pageKey, canonicalVerified: !borrowedPublication,
+        locale: "pt", status: "published", publishedAt: "2026-09-01", cluster: "C1", intentGroupIds: ["editorial"] }],
       strategy: {
         knowledgeVersion, recentAnglesComplete: true, intentAssignmentsComplete: true, briefCatalogComplete: true, keywordCorpusComplete: true,
         keywords: [{ id: "term", phrase: "design editorial", intentGroupId: "editorial", priority: "P1" }],
@@ -73,6 +77,8 @@ for (const scenario of ["eligible", "no quota", "weak evidence", "incomplete cat
     };
     await env.DB.prepare("INSERT INTO analytics_cache(id,body_json,fetched_at,next_at) VALUES(?,?,?,?)")
       .bind("intel:v1:studio:studio_context:test", JSON.stringify({ data: studio }), now, now + 86400000).run();
+    if (borrowedPublication) await env.DB.prepare("INSERT INTO integration_articles VALUES ('artigo',?,'available',NULL,?,NULL,?)")
+      .bind("a".repeat(40), pageKey, new Date(now).toISOString()).run();
     await env.DB.prepare("INSERT INTO intelligence_classifications VALUES ('article',1,'C1','tema','manual',?,'teste','[]',?)")
       .bind(knowledgeVersion, now).run();
     if (scenario !== "no quota")
@@ -83,7 +89,13 @@ for (const scenario of ["eligible", "no quota", "weak evidence", "incomplete cat
     const context = { knowledgeVersion, briefs: [{ id: "A01" }] };
     const key = "intel:v1:derived:recommendations:editorial";
     const cached = await env.DB.prepare("SELECT body_json FROM analytics_cache WHERE id=?").bind(key).first<string>("body_json");
-    assert.equal(await cachedEditorialSignal(env, context, now), scenario === "eligible" ? "A01" : undefined);
+    assert.equal(await cachedEditorialSignal(env, context, now), scenario === "eligible" || borrowedPublication ? "A01" : undefined);
+    if (borrowedPublication) {
+      await env.DB.prepare("UPDATE integration_articles SET state='removed' WHERE slug='artigo'").run();
+      assert.equal(await cachedEditorialSignal(env, context, now), undefined);
+      await env.DB.prepare("DELETE FROM integration_articles WHERE slug='artigo'").run();
+      return;
+    }
     if (scenario !== "eligible") return;
     const [recommendation] = JSON.parse(cached!).data.recommendations;
     assert.equal(recommendation.ruleId, "R05");
@@ -140,6 +152,28 @@ test("audience reads one GA4 dimension, suppresses small city groups and enqueue
   assert.equal((await (await refresh()).json() as any).state, "pending");
   const { results } = await env.DB.prepare("SELECT source,query_id FROM intelligence_jobs").all();
   assert.deepEqual(results, [{ source: "ga4", query_id: "ga_device" }]);
+});
+
+test("landing separates blog and portfolio using the same cached GA4 report", async () => {
+  const range = "start=2026-11-01&end=2026-11-28";
+  const url = "http://127.0.0.1:8787/api/intelligence/audience?dimension=landing&" + range;
+  await seedSnapshot("ga4", "ga_landing", {
+    dimensionHeaders: [{ name: "landingPage" }],
+    metricHeaders: [{ name: "sessions" }],
+    rows: ["/blog/artigo", "/en/blog/article", "/sobre", "/contato", "/projetos/projeto", "/servicos/identidade-visual"]
+      .map((value) => ({ dimensionValues: [{ value }], metricValues: [{ value: "10" }] })),
+  });
+  const landing = async (scope: string) => {
+    const response = await app.request(url + "&scope=" + scope, { headers: auth }, env);
+    assert.equal(response.status, 200);
+    const report = await response.json() as any;
+    assert.equal(report.state, "available");
+    assert.equal(report.coverage.complete, true);
+    return report.items.map((row: any) => row.label);
+  };
+  assert.deepEqual(await landing("blog"), ["/blog/artigo", "/en/blog/article"]);
+  assert.deepEqual(await landing("portfolio"), ["/contato", "/sobre"]);
+  assert.equal(await env.DB.prepare("SELECT COUNT(*) AS count FROM intelligence_jobs").first("count"), 0);
 });
 
 test("refresh bloqueia sem atestação e não grava jobs nem chama Google ou Studio", async () => {
@@ -354,6 +388,42 @@ test("overview compara snapshots compatíveis e não aciona regras fora de suas 
   assert.equal(data.comparisons[0].relativeChange, 0.4);
   assert.equal(data.comparisons[1].absoluteChange, 100);
   assert.equal(data.insights.length, 0);
+});
+
+test("catalogue reuses only available publication evidence for the exact Portuguese article revision", async () => {
+  const now = Date.parse("2026-12-10T13:00:00Z");
+  const article = { id: "blog:canonical-fixture", slug: "canonical-fixture", sourceRevision: "a".repeat(40), status: "published", locale: "pt" };
+  const url = "https://marioserafim.com.br/blog/" + article.slug;
+  const data = { version: "studio-intelligence-1.0", contentHash: "catalogue-fixture", articles: [article], nextCursor: null,
+    coverage: { complete: true, returnedRows: 1, startOffset: 0, totalKnown: 1, canonicalLinksVerified: false } };
+  await env.DB.prepare("INSERT INTO analytics_cache(id,body_json,fetched_at,next_at) VALUES(?,?,?,?)")
+    .bind("intel:v1:studio:studio_context:publication", JSON.stringify({ data }), now, now + 60000).run();
+  const integration = env.DB.prepare("INSERT OR REPLACE INTO integration_articles VALUES (?,?,'available',NULL,?,NULL,?)");
+  await integration.bind(article.slug, "b".repeat(40), url, new Date(now).toISOString()).run();
+  assert.equal((await loadIntelligenceCatalogue(env, now)).coverage.canonicalLinksVerified, false);
+  await integration.bind(article.slug, article.sourceRevision, url + "?tracking=1", new Date(now).toISOString()).run();
+  assert.equal((await loadIntelligenceCatalogue(env, now)).coverage.canonicalLinksVerified, false);
+  await integration.bind(article.slug, article.sourceRevision, url, new Date(now).toISOString()).run();
+  const catalogue = await loadIntelligenceCatalogue(env, now);
+  assert.equal(catalogue.coverage.canonicalLinksVerified, true);
+  assert.equal(catalogue.articles[0].pageKey, url);
+  await env.DB.prepare("DELETE FROM integration_articles WHERE slug=?").bind(article.slug).run();
+});
+
+test("conversions expose only an aggregate of verified Portfolio receipts still held in D1", async () => {
+  const now = Date.parse("2026-12-10T13:00:00Z");
+  const insert = env.DB.prepare("INSERT INTO opportunities(id,name,email,project_type,description,received_at,source,updated_at) VALUES (?,'Pessoa','teste@example.com','Design','',?,?,'2026-12-10T12:01:00.000Z')");
+  await insert.bind("signed", "2026-12-10T12:00:00.000Z", "portfolio").run();
+  await insert.bind("legacy", "2026-12-10T12:00:00.000Z", "portfolio").run();
+  await insert.bind("expired", "2026-12-05T12:00:00.000Z", "portfolio").run();
+  await insert.bind("other", "2026-12-10T12:00:00.000Z", "other").run();
+  await env.DB.prepare("INSERT INTO opportunity_receipts VALUES ('signed','2026-12-17T12:00:00.000Z'),('expired','2026-12-10T12:00:00.000Z'),('other','2026-12-17T12:00:00.000Z')").run();
+  const report = await intelligenceConversions(env, { scope: "all" }, now);
+  assert.equal(report.confirmedContacts.value, 1);
+  assert.equal(report.events.find((event) => event.name === "generate_lead")?.value, null);
+  assert.doesNotMatch(JSON.stringify(report.confirmedContacts), /example.com|signed|Pessoa/);
+  await env.DB.prepare("DELETE FROM opportunity_receipts").run();
+  await env.DB.prepare("DELETE FROM opportunities").run();
 });
 
 test("catálogo projetado permite revisão humana de cluster com controle de revisão", async () => {

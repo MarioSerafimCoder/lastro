@@ -516,8 +516,8 @@ test("shared quota reserves atomically, honors provider block, and preserves Rad
   assert.equal(aiCalls, 0);
 });
 
-test("08:00 Fortaleza uses 11:00 UTC, respects toggle and retains one date key across scheduler calls", async () => {
-  const at = Date.parse("2026-11-12T11:00:00.000Z");
+test("10:00 Fortaleza uses 13:00 UTC, respects toggle and retains one date key across scheduler calls", async () => {
+  const at = Date.parse("2026-11-12T13:00:00.000Z");
   assert.equal(nextEditorialExecution(at - 1), at);
   assert.equal(nextEditorialExecution(at), at + 86400000);
   assert.equal(
@@ -549,10 +549,10 @@ test("08:00 Fortaleza uses 11:00 UTC, respects toggle and retains one date key a
 });
 
 test("weekend scheduling and manual daily generation are blocked in Fortaleza", async () => {
-  const friday = Date.parse("2026-12-11T11:00:00Z");
-  const saturday = Date.parse("2026-12-12T11:00:00Z");
-  const sunday = Date.parse("2026-12-13T11:00:00Z");
-  const monday = Date.parse("2026-12-14T11:00:00Z");
+  const friday = Date.parse("2026-12-11T13:00:00Z");
+  const saturday = Date.parse("2026-12-12T13:00:00Z");
+  const sunday = Date.parse("2026-12-13T13:00:00Z");
+  const monday = Date.parse("2026-12-14T13:00:00Z");
   assert.equal(nextEditorialExecution(friday), monday);
   assert.equal(nextEditorialExecution(sunday), monday);
   await setEditorialAutomation(env, true);
@@ -567,7 +567,7 @@ test("weekend scheduling and manual daily generation are blocked in Fortaleza", 
 
 for (const outcome of ["delivered", "budget", "rejected"] as const)
   test(`daily factual rejection is audited and a different Studio brief is ${outcome}`, async (t) => {
-    let now = Date.parse("2026-12-10T11:00:00Z");
+    let now = Date.parse("2026-12-10T13:00:00Z");
     t.mock.method(Date, "now", () => now);
     const briefs = ["A01", "A02"].map((id, index) => ({
       id,
@@ -686,7 +686,7 @@ for (const outcome of ["delivered", "budget", "rejected"] as const)
     assert.match(audit!.diagnostics, /unsupported_claim/);
   });
 
-test("reserve is revalidated and the daily draft starts and arrives at 08, once", async (t) => {
+test("reserve is revalidated and the daily draft starts and arrives at 10, once", async (t) => {
   const tomorrow = new Date(nextEditorialExecution(Date.now() + 86400000))
     .toISOString()
     .slice(0, 10);
@@ -700,10 +700,10 @@ test("reserve is revalidated and the daily draft starts and arrives at 08, once"
   assert.equal((await editorialOverview(env)).history.length, 0);
   assert.equal(studioCalls, 0);
   assert.equal(aiCalls, 0);
-  now = Date.parse(tomorrow + "T10:59:59Z");
+  now = Date.parse(tomorrow + "T12:59:59Z");
   await scheduledEditorial(env, now);
   assert.equal(studioCalls, 0);
-  now = Date.parse(tomorrow + "T11:00:17Z");
+  now = Date.parse(tomorrow + "T13:00:17Z");
   await scheduledEditorial(env, now);
   await scheduledEditorial(env, now + 1000);
   assert.equal(studioCalls, 1);
@@ -1557,7 +1557,7 @@ test(
       };
     };
     const today = new Date().toISOString().slice(0, 10);
-    const release = Date.parse(today + "T11:00:00.000Z");
+    const release = Date.parse(today + "T13:00:00.000Z");
     if (Date.now() >= release) {
       await setEditorialAutomation(env, true);
       await scheduledEditorial(env, release, release + 1);
