@@ -1086,12 +1086,22 @@ export async function runEditorialQueue(
         }
         if (candidates.length >= 2)
           group ??= select(candidates, !alternative);
-        const context = memory.context && {
-          ...memory.context,
-          briefs: memory.context.briefs.filter(
-            ({ id }) => id !== alternative?.brief_id,
-          ),
+        const fresh = ({ reference }: SourceEvidence) => {
+          const age = at - Date.parse(reference.publishedAt);
+          return age >= 0 && age <= 7 * 86400000;
         };
+        const context = memory.context && (() => {
+          const { reserveBriefs = [], ...current } = memory.context;
+          const available = (brief: EditorialBrief) => brief.id !== alternative?.brief_id;
+          const reserve = reserveBriefs.filter(available);
+          const eligible = reserve.length && !group?.sources.some(fresh)
+            ? reserve
+            : current.briefs.filter(available);
+          return {
+            ...current,
+            briefs: eligible.slice(0, 4),
+          };
+        })();
         if (alternative && !group && !context?.briefs.length)
           return await finish("failed", "alternatives");
         if (!group && !context) {
@@ -1106,10 +1116,6 @@ export async function runEditorialQueue(
         }
         evidence = group?.sources ?? [];
         category = group?.category ?? null;
-        const fresh = ({ reference }: SourceEvidence) => {
-          const age = at - Date.parse(reference.publishedAt);
-          return age >= 0 && age <= 7 * 86400000;
-        };
         if (context && evidence.some(fresh))
           evidence = [
             ...evidence.filter(fresh),

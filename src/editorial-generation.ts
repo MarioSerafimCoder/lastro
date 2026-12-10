@@ -89,6 +89,7 @@ const briefSchema = z.strictObject({
   category: z.enum(editorialCategories),
   theme: z.string().min(1).max(140),
   angle: z.string().min(1).max(240),
+  argument: z.string().min(1).max(240).optional(),
   keyword: z.string().min(1).max(90).optional(),
   links: z
     .array(z.string().regex(/^\/(?:servicos|projetos|blog)\/[a-z0-9-]+$/))
@@ -101,6 +102,7 @@ export const editorialContextSchema = z.strictObject({
   voice: z.string().max(350),
   preferred: z.enum(["autoral", "estrategica"]),
   briefs: z.array(briefSchema).min(1).max(4),
+  reserveBriefs: z.array(briefSchema).max(5).optional(),
   recentAngles: z
     .array(
       z.strictObject({

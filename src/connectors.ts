@@ -79,6 +79,14 @@ export function parseRss(
   forSynopsis = false,
   onCapture?: (capture: EvidenceCapture) => void,
 ): Candidate[] {
+  // BaixaCultura sometimes emits a PHP warning ahead of its XML declaration.
+  // Discard only that known prefix and still validate the complete XML.
+  if (s.url === "https://baixacultura.org/feed/") {
+    xml = xml.replace(
+      /^<br \/>\s*<b>Warning<\/b>:\s+preg_match\(\): Allocation of JIT memory failed,[^<>]{1,512}<b>[^<>]{1,512}<\/b> on line <b>\d+<\/b><br \/>\s*(?=<\?xml\b)/,
+      "",
+    );
+  }
   if (/<!DOCTYPE|<!ENTITY/i.test(xml) || XMLValidator.validate(xml) !== true)
     throw new Error("invalid_feed_xml");
   const doc = new XMLParser({
@@ -95,10 +103,31 @@ export function parseRss(
     feed.language ?? feed["dc:language"] ?? feed["@xml:lang"],
     20,
   );
-  const feedRights = val(
+  const feedRightsNotice = val(
     feed.rights ?? feed["dc:rights"] ?? feed.copyright,
     1000,
   );
+  // This publisher's feed points to its attribution policy in plain text.
+  const globalVoicesLicense = "https://creativecommons.org/licenses/by/3.0/";
+  const globalVoices =
+    s.url === "https://globalvoices.org/-/topics/digital-activism/feed/" &&
+    s.synopsisLicenseUrl === globalVoicesLicense;
+  const feedRights =
+    globalVoices &&
+    feedRightsNotice === "Creative Commons Attribution, see our Attribution Policy for details."
+      ? globalVoicesLicense
+      : feedRightsNotice;
+  // Ignore only this publisher's credit to itself.
+  const withoutPublisherCredit = (value: unknown) => {
+    if (!globalVoices) return value;
+    const raw = feedValue(value);
+    return typeof raw === "string"
+      ? raw.replace(
+          /<p class=['"]originally-published['"]><small>Originally published on <a href=['"]https:\/\/globalvoices\.org\/[^'"<>]+['"]>Global Voices<\/a>[^<>]*<\/small><\/p>/gi,
+          "",
+        )
+      : value;
+  };
   const mayProcess = processingAllowed(s);
   const licensedEvidence =
     (forSynopsis || !!onCapture) && mayProcess && !!s.synopsisLicenseUrl;
@@ -157,10 +186,12 @@ export function parseRss(
         entryRights,
         s.synopsisLicenseUrl,
       );
-      const description = feedText(e.description) ?? feedText(e.summary);
+      const description =
+        feedText(withoutPublisherCredit(e.description)) ??
+        feedText(withoutPublisherCredit(e.summary));
       const body =
         onCapture || licensedEvidence
-          ? feedText(e["content:encoded"] ?? e.content, 1201)
+          ? feedText(withoutPublisherCredit(e["content:encoded"] ?? e.content), 1201)
           : null;
       const rightsText = [description, body].filter(Boolean).join(" ");
       const thirdParty =

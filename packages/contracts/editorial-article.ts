@@ -62,7 +62,7 @@ export type EditorialReview = {
   state: "needs_review";
   findings: EditorialFinding[];
 };
-export const EDITORIAL_CONTEXT_REVISION = "fase04-2026-12-08";
+export const EDITORIAL_CONTEXT_REVISION = "fase04-2026-12-10";
 export const EDITORIAL_CONTEXT_PROMPT = "editorial-fase04-1";
 export const editorialModes = [
   "autoral",
@@ -178,6 +178,7 @@ export function editorialReference(value: EditorialReference) {
 }
 const licenseLabels: Record<string, string> = {
   "https://creativecommons.org/licenses/by/4.0/": "CC BY 4.0",
+  "https://creativecommons.org/licenses/by/3.0/": "CC BY 3.0",
   "https://creativecommons.org/licenses/by-sa/4.0/": "CC BY-SA 4.0",
   "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/":
     "OGL 3.0",

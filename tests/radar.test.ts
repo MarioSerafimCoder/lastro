@@ -536,6 +536,53 @@ test("justiça entre fontes e coleta desativada", async () => {
       3,
     );
 });
+test("dois ciclos retomam a fila e o terceiro reserva vez para outra descoberta", async () => {
+  await stmt(env.DB, "UPDATE sources SET status='paused'").run();
+  const firstSource = await source();
+  const nextSource = await source();
+  const fetched: string[] = [];
+  const fetcher: typeof fetch = async (input) => {
+    fetched.push(input instanceof Request ? input.url : String(input));
+    return new Response(xml(9));
+  };
+  const clockAt = Date.parse("2026-10-21T10:00:00Z");
+  const active = { ...env, INGEST_ENABLED: "true" };
+  await scheduledIngest(active, fetcher, clockAt);
+  await scheduledIngest(active, fetcher, clockAt + 5 * 60000);
+  await scheduledIngest(active, fetcher, clockAt + 10 * 60000);
+  assert.equal(fetched.length, 1);
+  await scheduledIngest(active, fetcher, clockAt + 15 * 60000);
+  assert.deepEqual(new Set(fetched), new Set([firstSource.url, nextSource.url]));
+});
+test("BaixaCultura accepts its known PHP prefix and keeps strict XML validation", () => {
+  const feed = '<?xml version="1.0"?>' + xml(1);
+  const warning = "<br />\n<b>Warning</b>:  preg_match(): Allocation of JIT memory failed, PCRE JIT will be disabled in <b>test.php</b> on line <b>43</b><br />\n";
+  const baixa = { ...fixtureSource, url: "https://baixacultura.org/feed/" };
+  assert.equal(parseRss(warning + feed, baixa).length, 1);
+  assert.throws(() => parseRss(warning + feed, fixtureSource), /invalid_feed_xml/);
+  assert.throws(() => parseRss(warning + feed + "<broken", baixa), /invalid_feed_xml/);
+});
+test("Global Voices distinguishes its own feed credit from a republication", () => {
+  const source = {
+    ...fixtureSource,
+    id: "8e30b6ee-ac72-4b28-9322-451c637fbf90",
+    url: "https://globalvoices.org/-/topics/digital-activism/feed/",
+    synopsisAllowed: true,
+    synopsisRightsNote: "Reuse under the publisher's verified attribution policy.",
+    synopsisLicenseUrl: "https://creativecommons.org/licenses/by/3.0/" as const,
+  };
+  const text = "The project documented the decisions made by librarians and local volunteers as they built an archive of community radio broadcasts during a series of public workshops. Participants chose descriptive labels that let visitors compare different editions, note missing audio, and identify who contributed the original recordings.";
+  for (const thirdParty of [false, true]) {
+    const originalUrl = "https://globalvoices.org/digital-archive/";
+    const credit = thirdParty
+      ? '<p>Originally published on <a href="https://elsewhere.example/">another publication</a>.</p>'
+      : `<p class='originally-published'><small>Originally published on <a href='${originalUrl}'>Global Voices</a> by the author</small></p>`;
+    const xml = `<rss><channel><copyright>Creative Commons Attribution, see our Attribution Policy for details.</copyright><item><title>Community radio archive</title><link>${originalUrl}</link><description><![CDATA[${credit}<p>${text}</p>]]></description></item></channel></rss>`;
+    const captures: Array<string | null> = [];
+    parseRss(xml, source, false, ({ blockCode }) => captures.push(blockCode));
+    assert.deepEqual(captures, [thirdParty ? "rights" : null]);
+  }
+});
 test("interrupção após salvar conteúdo mantém fila e retoma sem duplicar", async () => {
   const s = await source();
   let calls = 0,

@@ -655,6 +655,9 @@ export async function scheduledIngest(
     }
     let lastStatus = "idle",
       lastError: string | null = null;
+    // Two of every three five-minute slots favor the backlog. The other slot
+    // favors discovery so a large queue cannot prevent new feeds from running.
+    const queueTurn = Math.floor(clock / (5 * 60000)) % 3 !== 0;
     const due = await rows<{ id: string }>(
       env.DB,
       `SELECT id FROM sources WHERE status='approved' AND json_extract(config_json,'$.metadataAllowed')=1
@@ -666,12 +669,15 @@ export async function scheduledIngest(
        AND (EXISTS(SELECT 1 FROM ingestion_queue WHERE source_id=sources.id)
          OR ((next_fetch_at IS NULL OR next_fetch_at<=?) AND (connector='rss'
            OR last_cycle_key IS NULL OR last_cycle_key<>CASE WHEN connector='openalex' THEN ? ELSE ? END)))
-       ORDER BY COALESCE(last_processed_at,'') ASC,id LIMIT 1`,
+       ORDER BY CASE WHEN EXISTS(SELECT 1 FROM ingestion_queue WHERE source_id=sources.id) THEN ? ELSE ? END,
+         COALESCE(last_processed_at,'') ASC,id LIMIT 1`,
       new Date(clock).toISOString(),
       new Date(clock).toISOString(),
       new Date(clock).toISOString(),
       cycleKey({ connector: "openalex" }, clock),
       cycleKey({ connector: "rss" }, clock),
+      queueTurn ? 0 : 1,
+      queueTurn ? 1 : 0,
     );
     for (const s of due) {
       try {

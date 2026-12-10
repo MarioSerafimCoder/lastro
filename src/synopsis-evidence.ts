@@ -26,6 +26,7 @@ export const evidenceSchema = z
       .enum([
         "https://creativecommons.org/licenses/by-sa/4.0/",
         "https://creativecommons.org/licenses/by/4.0/",
+        "https://creativecommons.org/licenses/by/3.0/",
         "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
       ])
       .optional(),

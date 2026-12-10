@@ -21,6 +21,8 @@ A migração `0020_editorial_reserve.sql` adiciona a reserva, relevância e hor�
 
 Falta de fontes ou esgotamento de combinações agenda uma nova seleção sem consumir inferência. Após quatro tentativas, novas evidências observadas no D1 podem reativar a execução. Combinações rejeitadas nos sete dias anteriores ficam fora da seleção, inclusive na reserva. A frequência recente da pauta reduz sua pontuação dentro da mesma faixa de atualidade. A memória editorial também considera gerações que ainda não chegaram ao Studio.
 
+Quando a coleta tem fila, dois de cada três ciclos priorizam a classificação dos itens já descobertos. O terceiro favorece a busca de outras fontes. Cada ciclo continua atendendo uma fonte no gatilho existente. O Studio oferece cinco pautas atemporais com tema, ângulo e argumento. Quando faltam referências recentes para uma pauta, o Lastro prioriza essas opções e o Studio exclui as pautas da reserva usadas nas sete edições mais recentes. O fluxo mantém o teto atual de IA.
+
 ## Fontes, memória e custo
 
 - A seleção considera atualidade, autoridade, qualidade, originalidade, proximidade temática e frequência de uso. As publicações dos últimos sete dias recebem prioridade. Uma referência dos últimos 30 dias pode ser complementada por material de até 180 dias. Referências marcadas como perenes continuam disponíveis. A seleção prioriza pautas atuais, depois aprofundamentos com contexto e, por fim, análises atemporais. Entre pautas da mesma faixa de recência, prefere três publicações independentes. Duas publicações podem sustentar uma análise quando os dois trechos abordam diretamente o assunto e compartilham conteúdo temático. A seleção descarta material sindicado e URLs já utilizadas.

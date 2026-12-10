@@ -167,6 +167,7 @@ beforeEach(async () => {
     "synopsis_usage",
     "synopsis_evidence_cache",
     "contents",
+    "source_decisions",
     "sources",
   ])
     await db.prepare(`DELETE FROM ${table}`).run();
@@ -598,6 +599,9 @@ for (const outcome of ["delivered", "budget", "rejected", "review"] as const)
                 voice: "Autoral",
                 preferred: "autoral",
                 briefs,
+                ...(outcome === "review" ? {
+                  reserveBriefs: [{ ...briefs[0], id: "RA01", argument: "Compare variantes de papel em uma situação hipotética." }],
+                } : {}),
                 recentAngles: [],
               },
             })
@@ -665,7 +669,7 @@ for (const outcome of ["delivered", "budget", "rejected", "review"] as const)
       assert.ok(initial.findings.some(({ rule }) => rule === "unsupported_claim"));
       assert.equal(studioCalls, 1);
       assert.equal(aiCalls, 2);
-      assert.deepEqual(choices, ["A01"]);
+      assert.deepEqual(choices, ["RA01"]);
       return;
     }
     assert.ok(initial.retryAt);
@@ -1558,7 +1562,7 @@ test(
       context = data;
       const brief = data.briefs.find((item: { links: string[] }) =>
         item.links.includes("/servicos/design-editorial"),
-      );
+      ) ?? data.briefs[0];
       chosen = brief.id;
       const title = reject ? "Dados e decisões" : "A pasta de amostras";
       const example =
@@ -1579,7 +1583,7 @@ test(
             seoTitle: "Como pensar a escolha de papel",
             seoDescription: "O papel de uma amostra em uma decisão editorial.",
             imageBrief: "Doodle de uma mão com papel sobre o fundo gelo.",
-            link: "/servicos/design-editorial",
+            ...(brief.links.includes("/servicos/design-editorial") ? { link: "/servicos/design-editorial" } : {}),
           },
         },
         usage: fakeUsage,
