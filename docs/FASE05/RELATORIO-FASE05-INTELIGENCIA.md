@@ -73,4 +73,17 @@ Até essa evidência existir, manter GA4/GSC/Studio externos, Realtime e decisõ
 
 ## Revisões locais
 
-Branches locais codex/phase05-intelligence foram promovidas por fast-forward a main. SHAs publicados: Lastro fc589fa8241bc478068a4d986dac5c0a6d28eec5; Studio 84e6e5ae4c5045d88c8b4c3f6ddf9bea04242297. Bases recebidas: Lastro 5fb5623c45d8fec674589b038de353d5f55d3600 e Studio 2ce68cf815f46c79bc46f2a085af55face5309c5. Commits de implementação: Lastro 60e59a06fcbbdc0c09720c0df2b2f749ef03bde2; Studio 9a98d0f3c335253dbf945a8739a2b266dce926e6. Deploy de produção pendente.
+O Lastro promoveu a base da Inteligência em `fc589fa`. O Studio promoveu a integração em `84e6e5a`. Os commits de implementação foram `60e59a0` e `9a98d0f`, respectivamente. A implantação inicial de 09/12 está registrada acima.
+
+## Revisão de 10/12/2026
+
+- A `main` remota do Lastro estava em `9de19e9`, incluindo as correções de cota `6c02f4c` e `9de19e9`. O Cloudflare mostrou o Lastro em `c86dc9c1-0587-416a-a8b4-a389d24f457f` e o Studio em `865d4aa3-c69f-419a-aaf9-866be309c006`, ambos com 100% do tráfego. Os metadados da versão do Lastro não expõem o SHA do Git. A `main` remota do Portfólio avançou para `dfad524` com uma publicação editorial.
+- O checkout original do Lastro está em `codex/editorial-autopilot`, com edição local de `CONTRATOS.json`. O conteúdo dessa edição já coincide com a `main` remota. Os trabalhos desta revisão partiram de `9de19e9` em um worktree isolado.
+- O D1 confirmou `sc-domain:marioserafim.com.br`. A configuração segue na propriedade GA4 `560757639`. A consulta de 10/12 não encontrou atestação vigente para GA4 Core, Realtime, Search Console ou catálogo Studio. A disponibilidade dos novos relatórios com dados reais continua sem homologação.
+- A publicação do snapshot e o checkpoint do job passaram a compartilhar uma transação, com a validade do lease verificada no horário de conclusão. Um teste local forçou falha no checkpoint e confirmou a reversão da gravação. Os testes de GA4 e GSC passaram a fornecer as cotas simuladas esperadas pelas proteções mais recentes. Commit `bc16513`.
+- O leitor de recomendações do autopiloto existe, mas o código atual não grava o cache derivado `intel:v1:derived:recommendations:`. O ciclo analítico automático até a pauta segue pendente. As quebras de público por origem, localização, dispositivo e entrada continuam incompletas. Os recortes separados e o ranking real dependem do catálogo canônico e de cobertura verificável. Realtime continua condicionado à comprovação de stream exclusivo.
+- Foram reaproveitados o dicionário, o mapa e a prévia existentes. As três páginas do PDF renderizaram com a identificação de dados sintéticos. A interface do Lastro foi testada com dados simulados nas larguras de 1440, 1024, 390 e 320 px. Em 320 px, os filtros passaram a ocupar linhas próprias e o texto da janela ficou legível.
+
+Os typechecks, builds e dry-runs das configurações de produção dos dois Workers passaram. A migração `0026` passou no D1 local. A suíte completa do Lastro passou com 275 testes e dois casos de integração ignorados por localização dos checkouts. A suíte de integração foi executada depois com Lastro, Studio e CRM lado a lado e passou com 14 testes, incluindo os dois casos. O Studio passou com 63 testes. O Playwright passou com 53 testes e uma demonstração opcional ignorada. O teste visual da Inteligência também foi repetido após o ajuste dos filtros.
+
+A recuperação da edição diária tem evidência de produção e testes locais próprios. [Relatório do autopiloto](RELATORIO-AUTOPILOTO.md) · [Dicionário](DICIONARIO-DE-METRICAS.md) · [Mapa](MAPA-DE-INTELIGENCIA.json) · [Prévia](PREVIA-INTELIGENCIA.pdf)
