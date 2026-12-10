@@ -3,6 +3,7 @@ import {
   EDITORIAL_ARTICLES,
   EDITORIAL_MEMORY,
   EDITORIAL_REVIEW_QUEUE,
+  EDITORIAL_RESERVE_DELIVERY,
   EDITORIAL_VERSION,
   editorialId,
   criticalEditorialRules,
@@ -69,6 +70,9 @@ const reasons = {
   sources_exhausted:
     "As combinações viáveis foram usadas ou rejeitadas recentemente. Aguardando novas evidências.",
   editorial_review: "O rascunho requer revisão editorial.",
+  reserve_pending: "O envio da pauta da reserva aguarda confirmação do Studio.",
+  reserve_delivered: "Pauta da reserva entregue para redação.",
+  reserve_empty: "A reserva de pautas inéditas foi esgotada.",
   critical:
     "O conteúdo foi isolado por falta de suporte factual ou por restrição de segurança.",
   memory: "O Studio não conseguiu fornecer a memória editorial.",
@@ -170,12 +174,14 @@ const editorialSignalsSchema = z.object({
     )
     .max(10),
 });
-const available = (env: Env) =>
+const editorialIntegrationAvailable = (env: Env) =>
   env.EDITORIAL_AUTOPILOT_FREE_CONFIRMED === "true" &&
-  !!env.AI &&
   env.INTEGRATION_ENABLED === "true" &&
   !!env.STUDIO_ORIGIN &&
   (env.STUDIO_INTEGRATION_SECRET?.length ?? 0) >= 32;
+const available = (env: Env) => editorialIntegrationAvailable(env) && !!env.AI;
+const reserveDeliveryAvailable = (env: Env) =>
+  env.EDITORIAL_RESERVE_DELIVERY_ENABLED === "true" && editorialIntegrationAvailable(env);
 const iso = (at: number) => new Date(at).toISOString();
 const payloadDigest = async (payload: string) =>
   Array.from(
@@ -266,7 +272,9 @@ function runView(run: RunRow, today: string): EditorialRun {
     startedAt: iso(run.recovery_requested_at ?? run.started_at),
     contentVersion: run.content_version || (article ? 1 : null),
     findings: run.diagnostics ? JSON.parse(run.diagnostics) : [],
-    reviewState: article ? (article.review ? "needs_review" : "ready") : null,
+    reviewState: article
+      ? (article.review ? "needs_review" : "ready")
+      : run.reason === "reserve_delivered" ? "needs_review" : null,
     canRegenerate: canRegenerate(run, today),
     recoveredAt: run.recovery_requested_at
       ? iso(run.recovery_requested_at)
@@ -288,7 +296,8 @@ function runView(run: RunRow, today: string): EditorialRun {
     status: run.status,
     title:
       article?.title ??
-      (run.draft_json ? JSON.parse(run.draft_json).title : null),
+      (run.reason === "reserve_delivered" ? run.theme :
+        run.draft_json ? JSON.parse(run.draft_json).title : null),
     theme: run.theme,
     sources: sources.map(({ reference }) => reference),
     studio: run.receipt ? JSON.parse(run.receipt) : null,
@@ -336,7 +345,8 @@ export async function editorialOverview(
         `SELECT count(CASE WHEN draft_json IS NOT NULL OR payload IS NOT NULL
                        OR body_characters IS NOT NULL THEN 1 END) AS generated,
               count(receipt) AS delivered,
-              count(CASE WHEN receipt IS NOT NULL AND json_extract(payload,'$.review.state')='needs_review' THEN 1 END) AS review,
+              count(CASE WHEN receipt IS NOT NULL AND (json_extract(payload,'$.review.state')='needs_review'
+                OR reason='reserve_delivered') THEN 1 END) AS review,
               count(CASE WHEN status='failed' AND reason IN ('studio','authentication','contract','conflict','deleted') THEN 1 END) AS integrationFailures,
               count(CASE WHEN diagnostics IS NOT NULL AND diagnostics<>'[]'
                       OR reason IN ('verification','verification_format','length','length_long','repeat','generation_format','permission') THEN 1 END) AS validationFailures
@@ -348,11 +358,11 @@ export async function editorialOverview(
       ),
       first<RunRow>(
         env.DB,
-        "SELECT * FROM editorial_autopilot_runs WHERE reason IS NOT NULL ORDER BY updated_at DESC,id DESC LIMIT 1",
+        "SELECT * FROM editorial_autopilot_runs WHERE reason IS NOT NULL AND reason<>'reserve_delivered' ORDER BY updated_at DESC,id DESC LIMIT 1",
       ),
     ]);
   const enabled = !!setting?.enabled,
-    configured = available(env),
+    configured = available(env) || reserveDeliveryAvailable(env),
     today = editorialDay(at);
   let pendingReview = counts!.review;
   if (pendingReview && configured) {
@@ -412,7 +422,7 @@ export async function editorialOverview(
 }
 
 export async function setEditorialAutomation(env: Env, enabled: boolean) {
-  if (enabled) checkAvailable(env);
+  if (enabled && !reserveDeliveryAvailable(env)) checkAvailable(env);
   await stmt(
     env.DB,
     "UPDATE editorial_autopilot_settings SET enabled=? WHERE id=1",
@@ -857,6 +867,7 @@ export async function runEditorialQueue(
             AND e.observed_at>strftime('%Y-%m-%dT%H:%M:%fZ',r.updated_at/1000.0,'unixepoch')
         )))
       AND (r.editorial_date=? OR r.recovery_requested_at IS NOT NULL OR r.payload IS NOT NULL OR r.draft_json IS NOT NULL)
+      AND r.reason IS NOT 'reserve_pending'
       AND (?=1 OR r.kind='homologation')
       AND (? IS NULL OR r.id=?)
       AND r.status IN ('scheduled','researching','validating','sending','failed')
@@ -1492,12 +1503,50 @@ export async function runEditorialQueue(
   }
 }
 
+async function sendReserveBrief(env: Env, date: string, at: number) {
+  const token = id();
+  const claim = await first<{ id: string }>(
+    env.DB,
+    `UPDATE editorial_autopilot_runs
+     SET status='sending', reason='reserve_pending', lease_token=?, lease_until=?, next_at=?, updated_at=?
+     WHERE kind='daily' AND editorial_date=? AND release_at>0 AND release_at<=?
+       AND payload IS NULL AND receipt IS NULL AND lease_until<=?
+       AND (status IN ('failed','needs_review','skipped','scheduled','researching','generating','validating')
+         OR reason='reserve_pending')
+       AND reason IS NOT 'reserve_empty'
+       AND (reason IS NOT 'reserve_pending' OR next_at<=?)
+       AND EXISTS(SELECT 1 FROM editorial_autopilot_settings WHERE id=1 AND enabled=1)
+     RETURNING id`,
+    token, at + leaseMs, at + leaseMs, at, date, at, at, at,
+  );
+  if (!claim) return;
+  try {
+    const { title, ...receipt } = receiptSchema.extend({ title: z.string().min(1).max(160) }).parse(
+      await remote(env, "studio", EDITORIAL_RESERVE_DELIVERY, { runId: claim.id, editorialDate: date }),
+    );
+    if (receipt.adminUrl !== `${env.STUDIO_ORIGIN}/editor/${receipt.id}`)
+      throw Error("invalid_studio_receipt");
+    await stmt(env.DB,
+      "UPDATE editorial_autopilot_runs SET status='draft_created',reason='reserve_delivered',theme=?,receipt=?,next_at=NULL,lease_token=NULL,lease_until=0,updated_at=? WHERE id=? AND lease_token=?",
+      title, JSON.stringify(receipt), Date.now(), claim.id, token,
+    ).run();
+  } catch (error) {
+    const exhausted = error instanceof RemoteIntegrationFault && error.remoteStatus === 409;
+    await stmt(env.DB,
+      "UPDATE editorial_autopilot_runs SET status='failed',reason=?,next_at=?,lease_token=NULL,lease_until=0,updated_at=? WHERE id=? AND lease_token=?",
+      exhausted ? "reserve_empty" : "reserve_pending", exhausted ? null : at + 15 * 60000,
+      Date.now(), claim.id, token,
+    ).run();
+  }
+}
+
 export async function scheduledEditorial(
   env: Env,
   scheduledTime: number,
   at = Date.now(),
 ) {
-  if (!available(env)) return;
+  const reserveEnabled = reserveDeliveryAvailable(env);
+  if (!available(env) && !reserveEnabled) return;
   const date = editorialDay(scheduledTime);
   if (date !== editorialDay(at) || !editorialWeekday(date)) return;
   const minute = Math.floor(scheduledTime / 60000);
@@ -1507,6 +1556,8 @@ export async function scheduledEditorial(
   )
     await enqueue(env, scheduledTime, true);
   await runEditorialQueue(env, at);
+  if (reserveEnabled && at >= editorialStart(date))
+    await sendReserveBrief(env, date, at);
 }
 
 function topicRelevance(

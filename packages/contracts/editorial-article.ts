@@ -1,6 +1,7 @@
 // editorial-1.0. Keep this dependency-free contract identical in Lastro and Studio.
 export const EDITORIAL_VERSION = "editorial-1.0" as const;
 export const EDITORIAL_ARTICLES = "/integration/v1/editorial-drafts";
+export const EDITORIAL_RESERVE_DELIVERY = "/integration/v1/editorial-reserve-delivery";
 export const EDITORIAL_MEMORY = "/integration/v1/editorial-memory";
 export const EDITORIAL_REVIEW_QUEUE = "/integration/v1/editorial-review-queue";
 export const editorialCategories = [
@@ -418,7 +419,13 @@ export function parseEditorialArticle(value: unknown): EditorialArticle {
     (article.generation.promptVersion === EDITORIAL_CONTEXT_PROMPT) !==
       (article.editorial !== undefined) ||
     !Number.isSafeInteger(article.generation.reservedNeurons) ||
-    article.generation.reservedNeurons < 1 ||
+    article.generation.reservedNeurons < 0 ||
+    (article.generation.reservedNeurons === 0 &&
+      (article.generation.model !== "reserva-editorial" ||
+        article.generation.verificationModel !== "reserva-editorial" ||
+        !article.editorial ||
+        !article.review ||
+        article.references.length !== 0)) ||
     article.generation.reservedNeurons > 1000 ||
     typeof article.markdown !== "string" ||
     article.markdown.length > 18000

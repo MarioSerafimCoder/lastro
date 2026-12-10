@@ -34,6 +34,7 @@
   },
   "vars": {
     "EDITORIAL_AUTOPILOT_FREE_CONFIRMED": "true",
+    "EDITORIAL_RESERVE_DELIVERY_ENABLED": "true",
     "ENVIRONMENT": "production",
     "PORTFOLIO_CONTACT_ENDPOINT": "https://script.google.com/macros/s/AKfycbyulPLIGLCQKtFhvcvRvz69KwrZIc4S_2TcQNU-4rWDanoisOmVMlyoATYTnHx3pToU/exec",
     "BRAIN_DRIVE_ENABLED": "false",

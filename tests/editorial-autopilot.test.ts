@@ -1528,6 +1528,36 @@ test(
 );
 
 test(
+  "the scheduled edition delivers a private reserve brief without Workers AI",
+  { skip: !studioDir && "Provide EDITORIAL_STUDIO_DIR after building Studio" },
+  async () => {
+    await studioDb.batch([
+      studioDb.prepare("DELETE FROM drafts"),
+      studioDb.prepare("DELETE FROM editorial_autopilot_receipts"),
+    ]);
+    await setEditorialAutomation(env, true);
+    env.EDITORIAL_RESERVE_DELIVERY_ENABLED = "true";
+    env.AI = undefined;
+    env.STUDIO = realStudio;
+    const date = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Fortaleza", year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(new Date());
+    const release = Date.parse(date + "T11:00:00Z");
+    await scheduledEditorial(env, release - 3600000, release - 3600000);
+    assert.equal(await studioDb.prepare("SELECT count(*) FROM drafts").first("count(*)"), 0);
+    await Promise.all([scheduledEditorial(env, release, release), scheduledEditorial(env, release, release)]);
+    const run = (await editorialOverview(env, release)).latestDraft;
+    assert.equal(run?.title, "Uma marca para papel de uma cor só");
+    assert.equal(run.reviewState, "needs_review");
+    assert.equal(run.studio?.revision, 1);
+    assert.equal(aiCalls, 0);
+    const saved = await studioDb.prepare("SELECT markdown FROM drafts").first<string>("markdown");
+    assert.match(saved!, /status: draft[\s\S]*Pauta para redação/);
+    assert.equal(await studioDb.prepare("SELECT count(*) FROM drafts").first("count(*)"), 1);
+  },
+);
+
+test(
   "Fase 04 delivers privately without Radar evidence and keeps factual findings active",
   {
     skip: !studioDir && "Provide EDITORIAL_STUDIO_DIR after building Studio",
