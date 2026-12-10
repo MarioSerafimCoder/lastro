@@ -35,3 +35,20 @@ test("lease expirado pode ser retomado e token antigo não publica snapshot", as
   assert.equal(await publishIntelligenceSnapshot(env, first!, "intel:v1:ga4:ga_overview:test", envelope as any, 3600, now + 91000), false);
   assert.equal(await publishIntelligenceSnapshot(env, second!, "intel:v1:ga4:ga_overview:test", envelope as any, 3600, now + 91000), true);
 });
+
+test("falha no checkpoint reverte a gravação do snapshot", async () => {
+  const now = Date.now();
+  const key = "intel:v1:ga4:ga_overview:rollback";
+  const queued = await enqueueIntelligenceJob(env, "ga4", "ga_overview", "a".repeat(64), {}, now);
+  const lease = await claimIntelligenceJob(env, now);
+  assert.equal(lease?.id, queued.id);
+  await env.DB.prepare(`CREATE TRIGGER reject_checkpoint BEFORE UPDATE OF state ON intelligence_jobs
+    WHEN NEW.state='done' BEGIN SELECT RAISE(ABORT,'checkpoint_failed'); END`).run();
+  try {
+    const envelope = { version: "intelligence-1.0", state: "available", source: "ga4" } as Parameters<typeof publishIntelligenceSnapshot>[3];
+    await assert.rejects(publishIntelligenceSnapshot(env, lease!, key, envelope, 3600, now), /checkpoint_failed/);
+    assert.equal(await env.DB.prepare("SELECT id FROM analytics_cache WHERE id=?").bind(key).first(), null);
+  } finally {
+    await env.DB.prepare("DROP TRIGGER reject_checkpoint").run();
+  }
+});

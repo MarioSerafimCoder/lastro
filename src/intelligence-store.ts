@@ -102,19 +102,20 @@ export async function publishIntelligenceSnapshot<T>(env: Env, lease: Intelligen
   const body = JSON.stringify({ ...envelope, snapshotId: key });
   if (new TextEncoder().encode(body).byteLength > MAX_SNAPSHOT_BYTES) throw new Error("intelligence_snapshot_too_large");
   const expires = at + ttlSeconds * 1000;
-  const result = await stmt(env.DB,
-    `INSERT INTO analytics_cache(id,body_json,fetched_at,next_at,lease_until,error)
+  const [result, done] = await env.DB.batch([
+    stmt(env.DB,
+      `INSERT INTO analytics_cache(id,body_json,fetched_at,next_at,lease_until,error)
      SELECT ?,?,?,?,0,NULL WHERE EXISTS(
        SELECT 1 FROM intelligence_jobs WHERE id=? AND state='running' AND lease_token=? AND lease_until>=?
      )
      ON CONFLICT(id) DO UPDATE SET body_json=excluded.body_json,fetched_at=excluded.fetched_at,next_at=excluded.next_at,lease_until=0,error=NULL
      WHERE EXISTS(SELECT 1 FROM intelligence_jobs WHERE id=? AND state='running' AND lease_token=? AND lease_until>=?)`,
-    key, body, at, expires, lease.id, lease.lease_token, at, lease.id, lease.lease_token, at).run();
-  if (!result.meta.changes) return false;
-  const done = await stmt(env.DB,
-    "UPDATE intelligence_jobs SET state='done',lease_token=NULL,lease_until=0,updated_at=? WHERE id=? AND state='running' AND lease_token=? AND lease_until>=?",
-    at, lease.id, lease.lease_token, at).run();
-  return done.meta.changes === 1;
+      key, body, at, expires, lease.id, lease.lease_token, at, lease.id, lease.lease_token, at),
+    stmt(env.DB,
+      "UPDATE intelligence_jobs SET state='done',lease_token=NULL,lease_until=0,updated_at=? WHERE id=? AND state='running' AND lease_token=? AND lease_until>=?",
+      at, lease.id, lease.lease_token, at),
+  ]);
+  return result.meta.changes === 1 && done.meta.changes === 1;
 }
 
 export async function blockIntelligenceJob(env: Env, lease: IntelligenceJob, reason: string, at = Date.now()) {

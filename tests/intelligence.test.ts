@@ -65,7 +65,7 @@ test("refresh bloqueia sem atestação e não grava jobs nem chama Google ou Stu
   assert.equal(calls, 0);
 });
 
-test("refresh reserva compatibilidade uma vez por tuple e só grava jobs após atestação para todas as fontes planejadas", async () => {
+test("refresh computa uma reserva de compatibilidade por combinação de consulta", async () => {
   const now = Date.now(), day = new Date(now).toISOString().slice(0, 10), verifiedUntil = now + 60000;
   await env.DB.prepare("INSERT INTO intelligence_budget VALUES('ga4_core',?,0,1500,?,0),('gsc',?,0,2,?,0),('studio_catalogue',?,0,1,?,0)")
     .bind(day, verifiedUntil, day, verifiedUntil, day, verifiedUntil).run();
@@ -79,14 +79,15 @@ test("refresh reserva compatibilidade uma vez por tuple e só grava jobs após a
   assert.equal(reserved?.amount, 0);
 });
 
-test("refresh fails closed when unique GA4 compatibility plus report reservations exceed the attested limit", async () => {
+test("refresh blocks GA4 when compatibility and reports exceed its attested limit", async () => {
   const now = Date.now(), day = new Date(now).toISOString().slice(0, 10), verifiedUntil = now + 60000;
   await env.DB.prepare("INSERT INTO intelligence_budget VALUES('ga4_core',?,0,1499,?,0),('gsc',?,0,2,?,0),('studio_catalogue',?,0,1,?,0)")
     .bind(day, verifiedUntil, day, verifiedUntil, day, verifiedUntil).run();
   const result = await refreshIntelligence(env, { days: 28, scope: "all" }, "overview", now);
-  assert.equal(result.state, "quota_blocked");
-  assert.equal(result.jobs.length, 0);
-  const jobs = await env.DB.prepare("SELECT COUNT(*) count FROM intelligence_jobs").first<{ count: number }>();
+  assert.equal(result.state, "partial");
+  assert.deepEqual(result.blockedSources, [{ source: "ga4", reason: "budget_unattested" }]);
+  assert.deepEqual(result.jobs.map(({ source }) => source).sort(), ["gsc", "gsc", "studio"]);
+  const jobs = await env.DB.prepare("SELECT COUNT(*) count FROM intelligence_jobs WHERE source='ga4'").first<{ count: number }>();
   assert.equal(jobs?.count, 0);
 });
 
@@ -114,7 +115,15 @@ test("GA4 checks the exact compatible tuple before runReport and caches the answ
     });
     const dimensions = body.dimensions.map((item: any) => ({ name: item.name }));
     const metrics = body.metrics.map((item: any) => ({ name: item.name }));
-    return Response.json({ dimensionHeaders: dimensions, metricHeaders: metrics, rows: [{ dimensionValues: dimensions.map(() => ({ value: "" })), metricValues: metrics.map(() => ({ value: "1" })) }] });
+    return Response.json({
+      dimensionHeaders: dimensions, metricHeaders: metrics,
+      rows: [{ dimensionValues: dimensions.map(() => ({ value: "" })), metricValues: metrics.map(() => ({ value: "1" })) }],
+      propertyQuota: {
+        tokensPerDay: { remaining: 1000 }, tokensPerHour: { remaining: 1000 },
+        tokensPerProjectPerHour: { remaining: 1000 }, concurrentRequests: { remaining: 1 },
+        serverErrorsPerProjectPerHour: { remaining: 2 },
+      },
+    });
   };
   const result = await runIntelligenceGa4(testEnv, "ga_overview", { start: "2026-11-01", end: "2026-11-28" });
   assert.equal(result.state, "available");

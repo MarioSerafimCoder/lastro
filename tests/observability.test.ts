@@ -8,6 +8,7 @@ import { seal } from "../src/jarvis-drive";
 import { quotaLevel } from "../src/health-metrics";
 import {
   beginSearchOAuth,
+  scheduledSearchConsole,
   searchOverview,
   selectProperty,
   SEARCH_CONSOLE_CALLBACK,
@@ -66,6 +67,7 @@ after(() => mf.dispose());
 beforeEach(async () => {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM analytics_cache"),
+    env.DB.prepare("DELETE FROM intelligence_budget"),
     env.DB.prepare("DELETE FROM search_console_connection"),
     env.DB.prepare("DELETE FROM search_console_oauth"),
     env.DB.prepare(
@@ -389,6 +391,16 @@ test("Search Console authorizes an allowed property, encrypts credentials, cache
   assert.equal((await searchOverview(setupEnv, 28)).status, "disabled");
   assert.equal((await searchOverview(env, 28)).status, "pending");
   assert.equal(googleCalls, 2);
+  assert.equal(await scheduledSearchConsole(env), false);
+  assert.equal(googleCalls, 2);
+  const now = Date.now();
+  const day = new Date(now).toISOString().slice(0, 10);
+  const validUntil = now + 60_000;
+  await env.DB.prepare(
+    "INSERT INTO intelligence_budget VALUES ('gsc',?1,0,40,?2,0), ('ga4_core',?1,0,8000,?2,0)",
+  )
+    .bind(day, validUntil)
+    .run();
   await Promise.all([
     searchOverview(env, 28, true),
     searchOverview(env, 28, true),

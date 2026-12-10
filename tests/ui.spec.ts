@@ -2695,6 +2695,13 @@ test("Fase 05C: Inteligência apresenta evidência sintética, revisão humana e
   await page.getByRole("button", { name: "Registrar como aceita" }).click();
   await expect(page.getByText("Decisão registrada: aceita · revisão 1")).toBeVisible();
   await page.screenshot({ path: ".wrangler/intelligence-preview/desktop-evidence-fixture.png", animations: "disabled" });
+  for (const width of [1024, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(page.locator(".intelligence")).toBeVisible();
+    expect(await page.locator("main").evaluate((main) => main.scrollWidth <= main.clientWidth)).toBe(true);
+    await page.locator("main").evaluate((main) => { main.scrollTop = 0; });
+    await page.screenshot({ path: `.wrangler/intelligence-preview/${width}-fixture.png`, animations: "disabled" });
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator(".intelligence")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

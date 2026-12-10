@@ -355,18 +355,14 @@ test(
         : false,
   },
   async () => {
-    const source = await readFile(
-      new URL("../packages/contracts/ecosystem.ts", import.meta.url),
-      "utf8",
-    );
+    const readContract = async (path: string) =>
+      (await readFile(new URL(path, import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+    const source = await readContract("../packages/contracts/ecosystem.ts");
     for (const path of [
       "../../ADM/studio-editorial/src/ecosystem-contract.ts",
       "../../crm-ecosystem-integration/shared/ecosystem-contract.ts",
     ])
-      assert.equal(
-        await readFile(new URL(path, import.meta.url), "utf8"),
-        source,
-      );
+      assert.equal(await readContract(path), source, path);
   },
 );
 

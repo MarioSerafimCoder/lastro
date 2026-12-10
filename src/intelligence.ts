@@ -326,9 +326,10 @@ export async function scheduleIntelligence(env: Env, now = Date.now()) {
     result = source === "ga4" ? await runIntelligenceGa4(env, payload.query, payload.range) : await runIntelligenceGsc(env, payload.query, payload.range);
   }
   const hash = lease.filter_hash, key = snapshotKey(source, payload.query, hash);
-  const wrapped = envelope({ state: result.state, source, hash, range: payload.range, data: result.data, fetchedAt: now, snapshotId: key, errorCode: result.errorCode, now, coverage: result.coverage });
+  const finishedAt = Math.max(now, Date.now());
+  const wrapped = envelope({ state: result.state, source, hash, range: payload.range, data: result.data, fetchedAt: finishedAt, snapshotId: key, errorCode: result.errorCode, now: finishedAt, coverage: result.coverage });
   const ttl = result.state === "quota_blocked" ? 3600 : result.state === "unavailable" || result.state === "error" ? 900 : source === "ga4" ? 43200 : 86400;
-  const published = await publishIntelligenceSnapshot(env, lease, key, wrapped, ttl, now);
+  const published = await publishIntelligenceSnapshot(env, lease, key, wrapped, ttl, finishedAt);
   return { processed: true, state: result.state, published };
 }
 
