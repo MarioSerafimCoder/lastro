@@ -548,8 +548,148 @@ test("08:00 Fortaleza uses 11:00 UTC, respects toggle and retains one date key a
   assert.equal(history[0].attempts, 1);
 });
 
+test("weekend scheduling and manual daily generation are blocked in Fortaleza", async () => {
+  const friday = Date.parse("2026-12-11T11:00:00Z");
+  const saturday = Date.parse("2026-12-12T11:00:00Z");
+  const sunday = Date.parse("2026-12-13T11:00:00Z");
+  const monday = Date.parse("2026-12-14T11:00:00Z");
+  assert.equal(nextEditorialExecution(friday), monday);
+  assert.equal(nextEditorialExecution(sunday), monday);
+  await setEditorialAutomation(env, true);
+  await scheduledEditorial(env, saturday, saturday);
+  await scheduledEditorial(env, sunday, sunday);
+  await assert.rejects(() => queueEditorialRun(env, saturday), {
+    code: "editorial_weekend",
+  });
+  assert.equal((await editorialOverview(env, sunday)).history.length, 0);
+  assert.equal(aiCalls, 0);
+});
+
+for (const outcome of ["delivered", "budget", "rejected"] as const)
+  test(`daily factual rejection is audited and a different Studio brief is ${outcome}`, async (t) => {
+    let now = Date.parse("2026-12-10T11:00:00Z");
+    t.mock.method(Date, "now", () => now);
+    const briefs = ["A01", "A02"].map((id, index) => ({
+      id,
+      mode: "autoral",
+      category: "processo",
+      cluster: "C3",
+      theme: index ? "A margem da página" : "A pasta de amostras",
+      angle: index ? "Imagine uma margem" : "Compare dois papéis",
+      links: [],
+    }));
+    const studio = env.STUDIO!;
+    env.STUDIO = {
+      fetch: async (request: Request) =>
+        new URL(request.url).pathname === EDITORIAL_MEMORY
+          ? Response.json({
+              version: EDITORIAL_VERSION,
+              items: [],
+              context: {
+                knowledgeVersion: "teste",
+                position: "Direção de arte",
+                scope: "Design editorial",
+                voice: "Autoral",
+                preferred: "autoral",
+                briefs,
+                recentAngles: [],
+              },
+            })
+          : studio.fetch(request),
+    } as Fetcher;
+    const choices: string[] = [];
+    env.AI!.run = async (_model, input) => {
+      aiCalls++;
+      const data = JSON.parse(input.messages[1].content);
+      if (data.blocks)
+        return {
+          response: {
+            portuguese: true,
+            coherent: true,
+            blocks: data.blocks.map(({ index }: { index: number }) => ({
+              index,
+              verdict:
+                index === 3 && (choices.length === 1 || outcome === "rejected")
+                  ? "unsupported"
+                  : "interpretation",
+              quotes: [],
+            })),
+          },
+          usage: { ...fakeUsage, completion_tokens: 180 },
+        };
+      const brief = data.briefs[0];
+      choices.push(brief.id);
+      const example =
+        "Imagine uma pasta com amostras de papel. A página em branco serviria para comparar o toque antes de escolher o acabamento. ";
+      return {
+        response: {
+          title: brief.theme,
+          summary:
+            brief.id === "A01"
+              ? "Uma hipótese sobre o papel."
+              : "Margem e leitura.",
+          argument:
+            brief.id === "A01"
+              ? "Uma pausa antes de aprovar o papel."
+              : "O espaço vazio muda a conversa.",
+          paragraphs: Array.from({ length: 5 }, () =>
+            (example.repeat(3) + "A escolha ficaria para depois.").trim(),
+          ),
+          choice: {
+            briefId: brief.id,
+            rationale: "Uma decisão de projeto para discussão.",
+            seoTitle: brief.theme,
+            seoDescription: "Um exercício de design editorial.",
+            imageBrief: "Doodle editorial em fundo gelo.",
+          },
+        },
+        usage: fakeUsage,
+      };
+    };
+    await setEditorialAutomation(env, true);
+    await scheduledEditorial(env, now, now);
+    const initial = (await editorialOverview(env, now)).history[0];
+    assert.ok(initial.retryAt);
+    assert.equal(studioCalls, 0);
+    if (outcome === "budget")
+      await db.prepare("UPDATE synopsis_usage SET blocked=1").run();
+    now += 13 * 60000;
+    await Promise.all([
+      scheduledEditorial(env, now, now),
+      scheduledEditorial(env, now, now),
+    ]);
+    now += 4 * 60000;
+    await scheduledEditorial(env, now, now);
+    const [run, duplicate] = (await editorialOverview(env, now)).history;
+    assert.equal(run.id, initial.id);
+    assert.equal(duplicate, undefined);
+    assert.equal(run.attempts, 2);
+    assert.equal(
+      run.status,
+      outcome === "delivered"
+        ? "draft_created"
+        : outcome === "budget"
+          ? "failed"
+          : "needs_review",
+      run.reason ?? "resultado da edição",
+    );
+    assert.equal(studioCalls, Number(outcome === "delivered"));
+    assert.deepEqual(choices, outcome === "budget" ? ["A01"] : ["A01", "A02"]);
+    assert.equal(aiCalls, outcome === "budget" ? 2 : 4);
+    const audit = await db
+      .prepare(
+        "SELECT reason,diagnostics FROM editorial_autopilot_rejections WHERE run_id=?",
+      )
+      .bind(run.id)
+      .first<{ reason: string; diagnostics: string }>();
+    assert.equal(audit?.reason, "critical");
+    assert.match(audit!.diagnostics, /unsupported_claim/);
+  });
+
 test("reserve is revalidated and the daily draft starts and arrives at 08, once", async (t) => {
-  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const tomorrow = new Date(nextEditorialExecution(Date.now() + 86400000))
+    .toISOString()
+    .slice(0, 10);
   let now = Date.parse(tomorrow + "T10:00:17Z");
   t.mock.method(Date, "now", () => now);
   await seedEditorial(db, sources);

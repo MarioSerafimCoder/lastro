@@ -94,6 +94,8 @@ const reasons = {
     "O Studio recusou o contrato ou o rascunho correspondente foi excluído.",
   technical: "Falha técnica durante a pesquisa.",
   expired: "A data editorial encerrou antes da geração.",
+  alternatives:
+    "A primeira pauta foi reprovada e nenhuma alternativa elegível foi encontrada.",
 };
 type Reason = keyof typeof reasons;
 type RunRow = {
@@ -115,6 +117,7 @@ type RunRow = {
   diagnostics: string | null;
   recovery_requested_at: number | null;
   delivery_started: number | null;
+  alternative_requested: 0 | 1;
   id: string;
   editorial_date: string;
   status: EditorialRunStatus;
@@ -183,9 +186,15 @@ const payloadDigest = async (payload: string) =>
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
 const editorialStart = (date: string) => Date.parse(date + "T08:00:00-03:00");
+const editorialWeekday = (date: string) => {
+  const weekday = new Date(date + "T12:00:00Z").getUTCDay();
+  return weekday >= 1 && weekday <= 5;
+};
+
 export function nextEditorialExecution(at: number) {
-  const today = editorialStart(editorialDay(at));
-  return today > at ? today : today + 86400000;
+  let next = editorialStart(editorialDay(at));
+  while (next <= at || !editorialWeekday(editorialDay(next))) next += 86400000;
+  return next;
 }
 function checkAvailable(env: Env) {
   if (!available(env))
@@ -203,6 +212,7 @@ const researchRetryReasons: Reason[] = [
   "technical",
 ];
 const canRetry = (run: RunRow, today: string) =>
+  (run.kind !== "daily" || editorialWeekday(today)) &&
   (run.status === "failed" || run.status === "skipped") &&
   (run.payload
     ? ["studio", "authentication"].includes(run.reason ?? "")
@@ -227,6 +237,7 @@ const legacyRecoveryReasons: Reason[] = [
   "sources",
 ];
 const canRegenerate = (run: RunRow, today: string) =>
+  (run.kind !== "daily" || editorialWeekday(today)) &&
   run.editorial_date <= today &&
   run.category === null &&
   (run.editorial_date < today || run.reason !== "sources") &&
@@ -437,6 +448,12 @@ async function enqueue(env: Env, at: number, automatic: boolean) {
 
 export async function queueEditorialRun(env: Env, at = Date.now()) {
   checkAvailable(env);
+  if (!editorialWeekday(editorialDay(at)))
+    throw new ApiFault(
+      409,
+      "editorial_weekend",
+      "A edição diária roda de segunda a sexta-feira.",
+    );
   const run = await enqueue(env, at, false);
   return runView(run!, editorialDay(at));
 }
@@ -629,6 +646,12 @@ async function savedEditorialMemory(env: Env, at: number, exclude?: string) {
     FROM editorial_autopilot_runs WHERE (sources_json IS NOT NULL OR payload IS NOT NULL) AND id<>?
     UNION ALL SELECT previous_sources,NULL,previous_theme,requested_at,1,0
       FROM editorial_autopilot_recoveries WHERE previous_sources IS NOT NULL
+    UNION ALL SELECT sources_json,
+      CASE WHEN draft_json IS NOT NULL THEN json_object(
+        'title',json_extract(draft_json,'$.title'),
+        'summary',json_extract(draft_json,'$.summary'),
+        'argument',json_extract(draft_json,'$.argument')) END,
+      theme,rejected_at,1,0 FROM editorial_autopilot_rejections
     ORDER BY seen DESC LIMIT 60`,
     exclude ?? "",
   );
@@ -832,6 +855,7 @@ export async function runEditorialQueue(
             AND e.observed_at>strftime('%Y-%m-%dT%H:%M:%fZ',r.updated_at/1000.0,'unixepoch')
         )))
       AND (r.editorial_date=? OR r.recovery_requested_at IS NOT NULL OR r.payload IS NOT NULL OR r.draft_json IS NOT NULL)
+      AND (?=1 OR r.kind='homologation')
       AND (? IS NULL OR r.id=?)
       AND r.status IN ('scheduled','researching','validating','sending','failed')
       AND NOT EXISTS(SELECT 1 FROM editorial_autopilot_runs active WHERE active.lease_until>?)
@@ -844,6 +868,7 @@ export async function runEditorialQueue(
     at,
     maxAttempts,
     today,
+    Number(editorialWeekday(today)),
     targetRun ?? null,
     targetRun ?? null,
     at,
@@ -892,6 +917,63 @@ export async function runEditorialQueue(
     JSON.stringify([
       ...new Map(findings.map((f) => [JSON.stringify(f), f])).values(),
     ]);
+  const scheduledDaily = run.kind === "daily" && run.release_at > 0;
+  const reject = async (reason: Reason, findings: EditorialFinding[] = []) => {
+    const now = Date.now();
+    if (
+      !scheduledDaily ||
+      run.alternative_requested ||
+      run.attempts >= maxAttempts ||
+      run.editorial_date !== editorialDay(now) ||
+      !editorialWeekday(run.editorial_date) ||
+      settlement() === null ||
+      findings.some(({ rule }) => rule === "unsafe_content")
+    )
+      return finish("needs_review", reason);
+
+    // File the rejected revision and settle its reservation before opening the
+    // same edition for a new topic. D1 commits all three statements together.
+    await env.DB.batch([
+      stmt(
+        env.DB,
+        `INSERT INTO editorial_autopilot_rejections
+        SELECT id,?,?,?,COALESCE(json_extract(draft_json,'$.editorial.briefId'),
+          json_extract(draft_original,'$.choice.briefId')),theme,sources_json,draft_json,
+          json_object('attempt',attempts,'original',json(draft_original),'characters',body_characters,
+            'generation',json(generation_usage),'completion',json(completion_usage),
+            'verificationUsage',json(verification_usage),'verification',json(verification_json),
+            'budgetDay',budget_day,'reserved',reserved_neurons,'settlement',?)
+        FROM editorial_autopilot_runs WHERE id=? AND lease_token=? AND payload IS NULL AND receipt IS NULL`,
+        now,
+        reason,
+        diagnostics(findings),
+        settlement(),
+        run.id,
+        token,
+      ),
+      stmt(
+        env.DB,
+        "UPDATE editorial_autopilot_runs SET settlement_neurons=? WHERE id=? AND lease_token=? AND payload IS NULL AND receipt IS NULL",
+        settlement(),
+        run.id,
+        token,
+      ),
+      stmt(
+        env.DB,
+        `UPDATE editorial_autopilot_runs SET alternative_requested=1,status='failed',reason=?,
+          next_at=?,updated_at=?,lease_token=NULL,lease_until=0,
+          draft_original=NULL,draft_json=NULL,completion_started=NULL,verification_started=NULL,
+          verification_json=NULL,verification_findings=NULL,generation_usage=NULL,completion_usage=NULL,
+          verification_usage=NULL,budget_day=NULL,reserved_neurons=NULL,settlement_neurons=NULL
+        WHERE id=? AND lease_token=? AND payload IS NULL AND receipt IS NULL`,
+        reason,
+        now,
+        now,
+        run.id,
+        token,
+      ),
+    ]);
+  };
   try {
     payload = run.payload
       ? parseEditorialArticle(JSON.parse(run.payload))
@@ -929,8 +1011,30 @@ export async function runEditorialQueue(
         evidence = await loadSources(!!generated.editorial);
         if (!evidence) return await finish("needs_review", "permission");
       } else {
-        const candidates = await editorialCandidates(env.DB, at);
-        const trends = candidates.length >= 2 ? await googleTrends(at) : [];
+        const alternative = run.alternative_requested
+          ? await first<{
+              brief_id: string | null;
+              sources_json: string | null;
+            }>(
+              env.DB,
+              "SELECT brief_id,sources_json FROM editorial_autopilot_rejections WHERE run_id=?",
+              run.id,
+            )
+          : null;
+        if (run.alternative_requested && !alternative)
+          return await finish("failed", "technical");
+        const priorSources = new Set(
+          (
+            (alternative?.sources_json
+              ? JSON.parse(alternative.sources_json)
+              : []) as SelectedSource[]
+          ).map(({ reference }) => reference.url),
+        );
+        const candidates = (await editorialCandidates(env.DB, at)).filter(
+          ({ reference }) => !priorSources.has(reference.url),
+        );
+        const trends =
+          !alternative && candidates.length >= 2 ? await googleTrends(at) : [];
         try {
           memory = await editorialMemory(env, at, run.id, true);
         } catch {
@@ -952,7 +1056,7 @@ export async function runEditorialQueue(
             selectionMemory.sourceHistory,
           );
         let group =
-          candidates.length >= 2
+          !alternative && candidates.length >= 2
             ? select(
                 candidates,
                 false,
@@ -978,8 +1082,16 @@ export async function runEditorialQueue(
             if (group) break;
           }
         }
-        if (candidates.length >= 2) group ??= select(candidates, true);
-        const context = memory.context;
+        if (candidates.length >= 2)
+          group ??= select(candidates, !alternative);
+        const context = memory.context && {
+          ...memory.context,
+          briefs: memory.context.briefs.filter(
+            ({ id }) => id !== alternative?.brief_id,
+          ),
+        };
+        if (alternative && !group && !context?.briefs.length)
+          return await finish("failed", "alternatives");
         if (!group && !context) {
           const exhausted =
             (memory.sourceHistory.rejected.size || memory.sources.length) &&
@@ -1029,6 +1141,13 @@ export async function runEditorialQueue(
                 },
               ]
             : [];
+        if (
+          alternative &&
+          context &&
+          !context.briefs.length &&
+          !contemporary.length
+        )
+          return await finish("failed", "alternatives");
         const generationContext = context && {
           ...context,
           briefs: [...context.briefs, ...contemporary],
@@ -1058,7 +1177,7 @@ export async function runEditorialQueue(
         if (!(await reserveEditorialBudget(env.DB, utcDay, run.kind)))
           return await finish("failed", "budget");
         const claimed = await update(
-          "status='generating',model=?,reserved_neurons=?,budget_day=?",
+          "status='generating',model=?,reserved_neurons=?,budget_day=?,diagnostics=NULL,body_characters=NULL",
           EDITORIAL_MODEL,
           EDITORIAL_RESERVATION,
           utcDay,
@@ -1105,8 +1224,7 @@ export async function runEditorialQueue(
           generationContext,
         );
         generated = generation.value;
-        if (!generated)
-          return await finish("needs_review", "generation_format");
+        if (!generated) return await reject("generation_format");
         evidence = generation.usedSources.map((index) => evidence![index]);
         if (generated.markdown !== generation.original?.markdown) {
           const saved = await update(
@@ -1130,16 +1248,12 @@ export async function runEditorialQueue(
           return await finish("failed", "technical", true);
         }
       }
-      if (repeatsArticle(generated, memory.history))
-        return await finish("needs_review", "repeat");
       const checkGenerated = async () => {
         const findings = inspectGeneratedArticle(generated!, evidence);
         await update("diagnostics=?", diagnostics(findings));
         return findings;
       };
       let findings = await checkGenerated();
-      if (findings.some(({ rule }) => criticalEditorialRules.has(rule)))
-        return await finish("needs_review", "critical");
 
       const currentBudget = () =>
         !!utcDay && iso(Date.now()).slice(0, 10) === utcDay;
@@ -1158,6 +1272,10 @@ export async function runEditorialQueue(
           : null;
       };
       measuredSpend = combineCosts();
+      if (repeatsArticle(generated, memory.history))
+        return await reject("repeat", findings);
+      if (findings.some(({ rule }) => criticalEditorialRules.has(rule)))
+        return await reject("critical", findings);
       const length = editorialBodyCharacters(generated.markdown);
       if (
         !run.completion_started &&
@@ -1197,7 +1315,7 @@ export async function runEditorialQueue(
         findings = await checkGenerated();
         if (findings.some(({ rule }) => criticalEditorialRules.has(rule))) {
           measuredSpend = combineCosts();
-          return await finish("needs_review", "critical");
+          return await reject("critical", findings);
         }
       }
 
@@ -1238,7 +1356,9 @@ export async function runEditorialQueue(
       const findingsJson = diagnostics(findings);
       await update("diagnostics=?", findingsJson);
       if (findings.some(({ rule }) => criticalEditorialRules.has(rule)))
-        return await finish("needs_review", "critical");
+        return await reject("critical", findings);
+      if (scheduledDaily && findings.length)
+        return await reject("verification", findings);
 
       let approvedPayload: EditorialArticle;
       try {
@@ -1366,7 +1486,7 @@ export async function scheduledEditorial(
 ) {
   if (!available(env)) return;
   const date = editorialDay(scheduledTime);
-  if (date !== editorialDay(at)) return;
+  if (date !== editorialDay(at) || !editorialWeekday(date)) return;
   if (Math.floor(scheduledTime / 60000) === editorialStart(date) / 60000)
     await enqueue(env, scheduledTime, true);
   await runEditorialQueue(env, at);
